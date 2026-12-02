@@ -8,7 +8,7 @@
  */
 
 export interface InitiativeIdvDefinition {
-  id: 'hub' | 'labdiv' | 'show-da-fisica' | 'hs' | 'profis';
+  id: 'hub' | 'labdiv' | 'show-da-fisica' | 'hs';
   name: string;
   shortLabel: string;
   colors: {
@@ -34,7 +34,7 @@ export interface InitiativeIdvDefinition {
     body: string;
   };
   shape: 'm3-rounded' | 'neon-sharp';
-  backdropPattern: 'default' | 'labdiv-aura' | 'show-svg' | 'matrix-rain' | 'profis-formulas';
+  backdropPattern: 'default' | 'labdiv-aura' | 'show-svg' | 'matrix-rain';
   assets?: {
     logoSvg?: string;
     faviconSvg?: string;

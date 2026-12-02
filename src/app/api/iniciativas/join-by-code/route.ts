@@ -1,6 +1,7 @@
 // Este programa é um software livre (Licença AGPLv3)
 import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
+import { resolveAurtisticServerBaseUrl } from '@/lib/aurtistic-base-url';
 
 const VALID_INVITE_CODES: Record<string, string> = {
   [(process.env.LABDIV_INVITE_CODE || 'LABDIV-IFUSP-2026').toUpperCase()]: 'labdiv',
@@ -14,9 +15,6 @@ const VALID_INVITE_CODES: Record<string, string> = {
   'HS': 'hs',
   'HACKERSPACE': 'hs',
   'HACKERSPACE-2026': 'hs',
-  [(process.env.PROFIS_INVITE_CODE || 'PROFIS-IFUSP-2026').toUpperCase()]: 'profis',
-  'PROFIS': 'profis',
-  'PROFIS2026': 'profis',
 };
 
 export async function POST(request: Request) {
@@ -69,12 +67,7 @@ export async function POST(request: Request) {
 
     // Notifica o Aurtistic para garantir o registro imediato em organization_members
     try {
-      const aurtisticBase = (
-        process.env.NEXT_PUBLIC_AURTISTIC_URL || 'http://localhost:3000'
-      ).replace(/\/+$/, '');
-      const hubSecret = process.env.HUB_SSO_SECRET || process.env.ADMIN_SECRET_KEY || 'hub-default-sso-secret';
-
-      // Cria um ticket temporário ou emite webhook para o Aurtistic
+      const aurtisticBase = resolveAurtisticServerBaseUrl(request);
       await fetch(`${aurtisticBase}/api/auth/hub-embed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -89,7 +82,6 @@ export async function POST(request: Request) {
       labdiv: 'LabDiv IFUSP',
       'show-da-fisica': 'Show de Física',
       hs: 'Hackerspace IFUSP',
-      profis: 'PROFIS (Espaço de Apoio, Pesquisa e Cooperação de Professores de Física)',
     };
 
     return NextResponse.json({

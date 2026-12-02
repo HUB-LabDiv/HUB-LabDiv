@@ -4,14 +4,7 @@ import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { signHubSsoTicket } from '@/lib/auth/sso-ticket';
 import { getAdminSessionRole } from '@/app/actions/admin';
-
-function normalizeOrgSlug(raw: string): string {
-  const s = raw.trim().toLowerCase().replace(/_/g, '-');
-  if (s === 'hackerspace' || s === 'hs') return 'hs';
-  if (s === 'show-da-fisica' || s === 'showdefisica') return 'show-da-fisica';
-  if (s === 'profis' || s === 'pro-fis' || s === 'pro_fis') return 'profis';
-  return s;
-}
+import { collectUserHubOrganizations } from '@/lib/aurtistic-base-url';
 
 export async function POST(request: Request) {
   try {
@@ -44,27 +37,12 @@ export async function POST(request: Request) {
           .maybeSingle()
       : { data: null };
 
-    const orgsSet = new Set<string>();
-    if (profile?.is_labdiv) {
-      orgsSet.add('labdiv');
-    }
-    if (Array.isArray(profile?.member_initiatives)) {
-      profile.member_initiatives.forEach((init: string) => {
-        if (typeof init === 'string' && init.trim()) {
-          orgsSet.add(normalizeOrgSlug(init));
-        }
-      });
-    }
-
     const effectiveRole = isStaffBypass ? adminSession.role || 'admin' : profile?.role || 'user';
-    if (effectiveRole === 'admin' || effectiveRole === 'moderator') {
-      orgsSet.add('labdiv');
-      orgsSet.add('show-da-fisica');
-      orgsSet.add('hs');
-      orgsSet.add('profis');
-    }
-
-    const organizations = Array.from(orgsSet);
+    const organizations = collectUserHubOrganizations({
+      is_labdiv: profile?.is_labdiv,
+      member_initiatives: profile?.member_initiatives,
+      role: effectiveRole,
+    });
     const secret = process.env.HUB_SSO_SECRET || process.env.ADMIN_SECRET_KEY || 'hub-default-sso-secret';
 
     const fallbackAdminEmail = process.env.ADMIN_EMAIL || 'admin@hublabdiv.com.br';
@@ -82,7 +60,7 @@ export async function POST(request: Request) {
         username: rawUsername,
         fullName: profile?.full_name || (isStaffBypass ? 'Admin HUB LabDiv' : rawUsername),
         avatarUrl: profile?.avatar_url || null,
-        isLabdiv: Boolean(profile?.is_labdiv || orgsSet.has('labdiv')),
+        isLabdiv: Boolean(profile?.is_labdiv || organizations.includes('labdiv')),
         organizations,
         role: effectiveRole,
       },

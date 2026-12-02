@@ -70,7 +70,6 @@ export function Header() {
         { id: 'labdiv', label: 'LabDiv' },
         { id: 'show-da-fisica', label: 'Show' },
         { id: 'hs', label: 'Hackerspace' },
-        { id: 'profis', label: 'PROFIS' },
     ];
 
     // Sharded UI State (V8.0 Navigation Store)
@@ -671,7 +670,6 @@ export function Header() {
                                                                 if (ini.id === 'labdiv') return memberInitiatives.includes('labdiv');
                                                                 if (ini.id === 'show-da-fisica') return memberInitiatives.some((s) => s.includes('show'));
                                                                 if (ini.id === 'hs') return memberInitiatives.some((s) => s === 'hs' || s.includes('hacker'));
-                                                                if (ini.id === 'profis') return memberInitiatives.some((s) => s.includes('profis'));
                                                                 return false;
                                                             });
                                                             if (available.length <= 1) return null;

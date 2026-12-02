@@ -50,6 +50,17 @@ import { StyledArticleView } from '@/components/reading/StyledArticleView';
 import { SdocxHtmlBlock } from '@/components/reading/SdocxHtmlBlock';
 import { SdocxHeroImage, SdocxInlineImage } from '@/components/reading/SdocxImageBlock';
 import { RelatedMaterialCard } from '@/components/media/RelatedMaterialCard';
+import { AurtisticStreamPlayer } from '@/components/reading/AurtisticStreamPlayer';
+import { AurtisticFileViewer } from '@/components/reading/AurtisticFileViewer';
+
+function isAurtisticStreamUrlServer(url?: string | null): boolean {
+    if (!url || typeof url !== 'string') return false;
+    return (
+        url.includes('storage.hublabdiv.com.br') ||
+        url.includes('/public-cc/') ||
+        url.includes('/api/internal/hub-cc/stage-preview/')
+    );
+}
 
 interface PageProps {
     params: Promise<{ id: string }>;
@@ -429,15 +440,21 @@ export default async function ArquivoItemPage({ params }: PageProps) {
                                 {submission.media_type !== 'text' && submission.media_type !== 'zip' && submission.media_type !== 'sdocx' && urls.length > 0 && (
                                     <div className="w-full bg-background-dark rounded-2xl overflow-hidden shadow-lg border border-gray-100 dark:border-gray-800 min-h-[300px] md:min-h-[500px] flex items-center justify-center mb-8">
                                         {submission.media_type === 'video' ? (
-                                            <div className="w-full h-full aspect-video">
-                                                <iframe
-                                                    src={formatYoutubeUrl(urls[0])}
-                                                    className="w-full h-full"
-                                                    allowFullScreen
-                                                    frameBorder="0"
-                                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                                                />
-                                            </div>
+                                            isAurtisticStreamUrlServer(urls[0]) ? (
+                                                <div className="w-full">
+                                                    <AurtisticStreamPlayer url={urls[0]} title={submission.title} />
+                                                </div>
+                                            ) : (
+                                                <div className="w-full h-full aspect-video">
+                                                    <iframe
+                                                        src={formatYoutubeUrl(urls[0])}
+                                                        className="w-full h-full"
+                                                        allowFullScreen
+                                                        frameBorder="0"
+                                                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                                    />
+                                                </div>
+                                            )
                                         ) : (
                                             <ImageCarouselClient
                                                 urls={urls}
@@ -528,14 +545,27 @@ export default async function ArquivoItemPage({ params }: PageProps) {
                                                             />
                                                         );
                                                     } else if (block.type === 'video') {
-                                                        const isGif = block.content.url?.toLowerCase().endsWith('.gif');
+                                                        const videoUrl = block.content?.url || '';
+                                                        const isGif = videoUrl.toLowerCase().endsWith('.gif');
+                                                        if (isAurtisticStreamUrlServer(videoUrl)) {
+                                                            return (
+                                                                <div key={block.id} className="my-8 w-full">
+                                                                    <AurtisticStreamPlayer
+                                                                        url={videoUrl}
+                                                                        posterUrl={block.content?.posterUrl}
+                                                                        caption={block.content?.caption}
+                                                                        title={block.content?.altText || block.content?.caption}
+                                                                    />
+                                                                </div>
+                                                            );
+                                                        }
                                                         return isGif ? (
                                                             <div key={block.id} className="relative rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800 my-8 w-full flex items-center justify-center p-4">
-                                                                <img src={block.content.url} alt="GIF Animado" className="w-full h-auto max-h-[600px] object-contain rounded-lg" loading="lazy" />
+                                                                <img src={videoUrl} alt="GIF Animado" className="w-full h-auto max-h-[600px] object-contain rounded-lg" loading="lazy" />
                                                             </div>
                                                         ) : (
                                                             <div key={block.id} className="w-full aspect-video bg-background-dark rounded-xl overflow-hidden my-8 shadow-lg">
-                                                                <iframe src={formatYoutubeUrl(block.content.url)} className="w-full h-full border-none" allowFullScreen allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" />
+                                                                <iframe src={formatYoutubeUrl(videoUrl)} className="w-full h-full border-none" allowFullScreen allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" />
                                                             </div>
                                                         );
                                                     } else if (block.type === 'audio') {
@@ -730,6 +760,12 @@ export default async function ArquivoItemPage({ params }: PageProps) {
                                                                     <span>Acessar Drive</span>
                                                                     <span className="material-symbols-outlined text-sm">open_in_new</span>
                                                                 </a>
+                                                            </div>
+                                                        );
+                                                    } else if (block.type === 'file_viewer') {
+                                                        return (
+                                                            <div key={block.id} className="my-8 w-full">
+                                                                <AurtisticFileViewer content={block.content} />
                                                             </div>
                                                         );
                                                     }

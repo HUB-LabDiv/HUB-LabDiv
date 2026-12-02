@@ -134,6 +134,8 @@ export function DraftsMenu() {
 
     const [selectedDraftForShare, setSelectedDraftForShare] = useState<Draft | null>(null);
     const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+    const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
+    const isExpanded = manualExpanded ?? drafts.length > 0;
 
     const handleShareDraftCloud = async (): Promise<string | null> => {
         if (!selectedDraftForShare) return null;
@@ -156,7 +158,7 @@ export function DraftsMenu() {
     };
 
     return (
-        <div className="w-full flex flex-col gap-4 mt-8 mb-4">
+        <div className={`w-full flex flex-col ${isExpanded ? 'gap-4 mt-4 mb-4' : 'gap-0 mt-2 mb-2'}`}>
             <input 
                 type="file" 
                 ref={fileInputRef} 
@@ -164,24 +166,40 @@ export function DraftsMenu() {
                 className="hidden" 
             />
 
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-gray-500">inventory_2</span>
-                    <h3 className="text-xs font-black uppercase tracking-widest text-gray-600 dark:text-gray-400">Meus Rascunhos ({drafts.length}/3)</h3>
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 rounded-2xl border border-gray-200 dark:border-white/10 bg-white/60 dark:bg-white/[0.03]">
+                <button
+                    type="button"
+                    onClick={() => setManualExpanded(!isExpanded)}
+                    aria-expanded={isExpanded}
+                    className="flex items-center gap-2 text-left cursor-pointer group"
+                >
+                    <span className="material-symbols-outlined text-[18px] text-gray-500 group-hover:text-brand-yellow transition-colors">inventory_2</span>
+                    <h3 className="text-xs font-black uppercase tracking-widest text-gray-600 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-white transition-colors">
+                        Meus Rascunhos ({drafts.length}/3)
+                    </h3>
+                    <span
+                        className={`material-symbols-outlined text-[18px] text-gray-500 transition-transform duration-200 ${
+                            isExpanded ? 'rotate-180' : ''
+                        }`}
+                    >
+                        expand_more
+                    </span>
+                </button>
                 <div className="flex items-center gap-3">
                     <button 
+                        type="button"
                         onClick={handleSync}
                         disabled={isSyncing}
-                        className={`flex items-center gap-2 text-[10px] font-bold uppercase ${isSyncing ? 'text-gray-400 dark:text-gray-600' : 'text-brand-blue hover:text-brand-blue/80'} transition-colors`}
+                        className={`flex items-center gap-1.5 text-[10px] font-bold uppercase ${isSyncing ? 'text-gray-400 dark:text-gray-600' : 'text-brand-blue hover:text-brand-blue/80'} transition-colors cursor-pointer`}
                         title="Busca o seu rascunho mais recente salvo na nuvem"
                     >
                         <span className={`material-symbols-outlined text-[14px] ${isSyncing ? 'animate-spin' : ''}`}>sync</span>
                         Sincronizar da Nuvem
                     </button>
                     <button 
+                        type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="flex items-center gap-2 text-[10px] font-bold uppercase text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
+                        className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
                     >
                         <span className="material-symbols-outlined text-[14px]">upload</span>
                         Importar Rascunho
@@ -189,6 +207,7 @@ export function DraftsMenu() {
                 </div>
             </div>
 
+            {isExpanded && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {drafts.length === 0 ? (
                     <div className="col-span-1 sm:col-span-2 lg:grid-cols-3 p-8 rounded-[24px] border border-dashed border-gray-300 dark:border-white/10 bg-white/50 dark:bg-background-dark/50 flex flex-col items-center justify-center gap-2 text-gray-500 backdrop-blur-md">
@@ -257,6 +276,7 @@ export function DraftsMenu() {
                     ))
                 )}
             </div>
+            )}
 
             <ShareDraftModal
                 isOpen={isShareModalOpen}

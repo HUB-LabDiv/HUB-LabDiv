@@ -37,7 +37,7 @@ import { AurtisticOrgEmbedFrame } from '@/components/aurtistic/AurtisticOrgEmbed
 
 
 export type GestaoTab = 'moderacao' | 'studio' | 'admin';
-export type OrgSlug = 'labdiv' | 'show-da-fisica' | 'hs' | 'profis';
+export type OrgSlug = 'labdiv' | 'show-da-fisica' | 'hs';
 export type AdminSubModule = 'escolha' | 'orgs';
 
 interface ProfileRow {
@@ -106,7 +106,6 @@ function normalizeTab(raw: string | null): GestaoTab {
 
 function normalizeOrg(raw: string | null): OrgSlug {
   if (raw === 'show-da-fisica' || raw === 'show_da_fisica') return 'show-da-fisica';
-  if (raw === 'profis' || raw === 'pro-fis' || raw === 'pro_fis') return 'profis';
   if (raw === 'hs' || raw === 'hackerspace') return 'hs';
   return 'labdiv';
 }
@@ -129,7 +128,7 @@ export function GestaoClient({
     if (typeof window !== 'undefined' && !searchParams.get('tab')) {
       try {
         const stored = localStorage.getItem('hub_last_gestao_tab');
-        if (stored) return normalizeTab(stored);
+        if (stored && stored !== 'studio') return normalizeTab(stored);
       } catch {}
     }
     return initialTab;
@@ -162,6 +161,12 @@ export function GestaoClient({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const handleTabChange = (nextTab: GestaoTab) => {
+    if (nextTab === 'studio') {
+      router.push(
+        `/studio?org=${encodeURIComponent(selectedOrg)}&returnTo=${encodeURIComponent(`/gestao?org=${selectedOrg}`)}`
+      );
+      return;
+    }
     setFallbackTab(nextTab);
     try {
       localStorage.setItem('hub_last_gestao_tab', nextTab);
@@ -190,8 +195,6 @@ export function GestaoClient({
       if (slug === 'labdiv') return Boolean(profile?.is_labdiv || inits.includes('labdiv'));
       if (slug === 'show-da-fisica')
         return inits.includes('show_da_fisica') || inits.includes('show-da-fisica');
-      if (slug === 'profis')
-        return inits.includes('profis') || inits.includes('pro-fis') || inits.includes('pro_fis');
       if (slug === 'hs') return inits.includes('hs') || inits.includes('hackerspace');
       return false;
     },
@@ -247,12 +250,7 @@ export function GestaoClient({
               : inits.filter((i) => i !== 'labdiv'),
           };
         }
-        const key =
-          orgSlug === 'show-da-fisica'
-            ? 'show_da_fisica'
-            : orgSlug === 'profis'
-              ? 'profis'
-              : orgSlug;
+        const key = orgSlug === 'show-da-fisica' ? 'show_da_fisica' : orgSlug;
         return {
           ...p,
           member_initiatives: nextVal
@@ -397,8 +395,8 @@ export function GestaoClient({
         </div>
       </div>
 
-      {/* Aba 1 / Aba Studio: Organizações & HUB Studio */}
-      {(activeTab === 'moderacao' || activeTab === 'studio') && (
+      {/* Aba 1: Bastidores Operacionais das Organizações */}
+      {activeTab === 'moderacao' && (
         <div className="space-y-6">
           {/* Barra Compacta das 4 Organizações com IDV */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 p-2 rounded-2xl bg-black/40 border border-white/10 backdrop-blur-xl">
@@ -442,11 +440,11 @@ export function GestaoClient({
             </button>
           </div>
 
-          {/* Moldura Iframe Integrada ao Aurtistic (com suporte a Studio e Org) */}
+          {/* Moldura Iframe Integrada ao Aurtistic */}
           <div className="rounded-3xl border border-white/10 overflow-hidden shadow-2xl bg-black">
             <AurtisticOrgEmbedFrame
               orgSlug={selectedOrg}
-              mode={activeTab === 'studio' ? 'studio' : 'org'}
+              mode="org"
               allowOrgSwitch={false}
               heightClassName="h-[880px]"
               hideInternalBar={true}
@@ -513,9 +511,7 @@ export function GestaoClient({
                       ? 'LABDIV-IFUSP-2026'
                       : org.slug === 'show-da-fisica'
                         ? 'SHOW-FISICA-2026'
-                        : org.slug === 'profis'
-                          ? 'PROFIS-IFUSP-2026'
-                          : 'HACKERSPACE-IFUSP';
+                        : 'HACKERSPACE-IFUSP';
                   const code = inviteCodes[org.slug] || fallbackCode;
 
                   return (

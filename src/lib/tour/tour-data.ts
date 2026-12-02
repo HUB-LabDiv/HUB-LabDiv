@@ -225,7 +225,7 @@ export function getDesktopGlobalTourSteps(role: UserRoleCategory = detectUserRol
             element: '[data-tour="desktop-fab-enviar"], [data-tour="user-profile-menu"]',
             popover: {
                 title: '13. Plataforma de Lançamento (Lançar à Órbita)',
-                description: '<b>CENTRO DE PROPULSÃO CIENTÍFICA:</b> Clique no botão <b>Lançar à Órbita</b> para publicar seus resumos, artigos, podcasts, modelos 3D, notas e quizzes no HUB. Suas publicações entram no Feed da Comunidade e geram pontos de Radiação/XP para seu perfil acadêmico!',
+                description: '<b>CENTRO DE PROPULSÃO CIENTÍFICA:</b> Em <b>Lançar à Órbita</b> você escolhe entre <b>Montar</b> (diagramar material pronto, como resumos, artigos, podcasts, modelos 3D, notas e quizzes) ou <b>Criar</b> (abrir o Studio do zero). Suas publicações entram no Feed da Comunidade e geram pontos de Radiação/XP para seu perfil acadêmico!',
                 side: 'top',
                 align: 'end',
             }
@@ -369,7 +369,7 @@ export function getMobileGlobalTourSteps(role: UserRoleCategory = detectUserRole
             element: '[data-tour="mobile-action-launch"], [data-tour="desktop-fab-enviar"]',
             popover: {
                 title: '11. Plataforma de Lançamento (Lançar à Órbita)',
-                description: '<b>CENTRO DE PROPULSÃO CIENTÍFICA:</b> O botão central com ícone de foguete permite publicar resumos, podcasts, PDFs, modelos 3D e quizzes gamificados. Suas criações entram no Feed da Comunidade e aumentam seu nível de Radiação/XP!',
+                description: '<b>CENTRO DE PROPULSÃO CIENTÍFICA:</b> Toque no botão central de foguete (<b>Lançar à Órbita</b>) para escolher entre <b>Montar</b> (diagramar material pronto como resumos, podcasts, PDFs, modelos 3D e quizzes) ou <b>Criar</b> (abrir o Studio do zero). Suas criações entram no Feed da Comunidade e aumentam seu nível de Radiação/XP!',
                 side: 'top',
                 align: 'center',
             }

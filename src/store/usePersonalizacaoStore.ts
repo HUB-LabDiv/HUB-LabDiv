@@ -51,8 +51,7 @@ const getSavedInitiativeTheme = (): ThemeInitiative => {
             saved === 'hub' ||
             saved === 'labdiv' ||
             saved === 'show-da-fisica' ||
-            saved === 'hs' ||
-            saved === 'profis'
+            saved === 'hs'
         ) {
             initTheme = saved;
         }

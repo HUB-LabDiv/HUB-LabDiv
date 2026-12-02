@@ -1,26 +1,17 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, ExternalLink, Sparkles, LayoutDashboard, Palette, CheckCircle2, Download, Copy, Send, X, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 
 import Link from 'next/link';
+import { resolveAurtisticClientBaseUrl } from '@/lib/aurtistic-base-url';
 
 export interface AurtisticOrgEmbedFrameProps {
-  orgSlug?: 'show-da-fisica' | 'labdiv' | 'hs' | 'profis';
+  orgSlug?: 'show-da-fisica' | 'labdiv' | 'hs';
   mode?: 'org' | 'studio';
   heightClassName?: string;
   allowOrgSwitch?: boolean;
   hideInternalBar?: boolean;
-}
-
-function getAurtisticBase(): string {
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname;
-    if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost') || host.endsWith('.local')) {
-      return process.env.NEXT_PUBLIC_AURTISTIC_URL || 'http://localhost:3000';
-    }
-  }
-  return (process.env.NEXT_PUBLIC_AURTISTIC_URL || (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://aurtistic.vercel.app')).replace(/\/+$/, '');
 }
 
 export function AurtisticOrgEmbedFrame({
@@ -30,9 +21,9 @@ export function AurtisticOrgEmbedFrame({
   allowOrgSwitch = false,
   hideInternalBar = false,
 }: AurtisticOrgEmbedFrameProps) {
-  const [aurtisticBase, setAurtisticBase] = useState(getAurtisticBase);
+  const [aurtisticBase, setAurtisticBase] = useState(resolveAurtisticClientBaseUrl);
   const [prevOrgSlug, setPrevOrgSlug] = useState(orgSlug);
-  const [selectedSlug, setSelectedSlug] = useState<'show-da-fisica' | 'labdiv' | 'hs' | 'profis'>(orgSlug);
+  const [selectedSlug, setSelectedSlug] = useState<'show-da-fisica' | 'labdiv' | 'hs'>(orgSlug);
   const [prevMode, setPrevMode] = useState(mode);
   const [currentMode, setCurrentMode] = useState<'org' | 'studio'>(mode);
   const [authState, setAuthState] = useState<{
@@ -52,7 +43,7 @@ export function AurtisticOrgEmbedFrame({
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      const resolved = getAurtisticBase();
+      const resolved = resolveAurtisticClientBaseUrl();
       setAurtisticBase((prev) => (prev === resolved ? prev : resolved));
     }, 0);
     return () => clearTimeout(timer);
@@ -78,12 +69,69 @@ export function AurtisticOrgEmbedFrame({
   }, [aurtisticBase]);
 
   const [isIframeReady, setIsIframeReady] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [resolvedHubMode, setResolvedHubMode] = useState<'light' | 'dark'>(() => {
+    if (typeof document !== 'undefined') {
+      return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    }
+    return 'dark';
+  });
+
+  const expectedAurtisticOrigin = useMemo(() => {
+    try {
+      return new URL(aurtisticBase).origin;
+    } catch {
+      return '*';
+    }
+  }, [aurtisticBase]);
+
+  // Observa o tema ao vivo do HUB (documentElement.classList 'dark') para sincronizar com o iframe
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFromDom = () => {
+      const next: 'light' | 'dark' = document.documentElement.classList.contains('dark')
+        ? 'dark'
+        : 'light';
+      setResolvedHubMode((prev) => (prev === next ? prev : next));
+    };
+    syncFromDom();
+
+    const observer = new MutationObserver(syncFromDom);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    window.addEventListener('storage', syncFromDom);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('storage', syncFromDom);
+    };
+  }, []);
+
+  const postHubThemeSync = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win || expectedAurtisticOrigin === '*') return;
+    win.postMessage(
+      {
+        type: 'HUB_THEME_SYNC',
+        mode: resolvedHubMode,
+        orgSlug: selectedSlug,
+      },
+      expectedAurtisticOrigin
+    );
+  }, [expectedAurtisticOrigin, resolvedHubMode, selectedSlug]);
+
+  useEffect(() => {
+    if (!isIframeReady) return;
+    postHubThemeSync();
+  }, [isIframeReady, postHubThemeSync]);
 
   // Modal de Publicação do Studio no HUB
   const [studioPostData, setStudioPostData] = useState<{
     orgSlug: string;
     title: string;
     body: string;
+    description?: string;
     imageDataUrl: string;
     images?: string[];
     isCarousel?: boolean;
@@ -91,17 +139,36 @@ export function AurtisticOrgEmbedFrame({
     brandDisplayName?: string;
     badgeTag?: string;
     primaryColor?: string;
+    hubChannel?: 'fluxo' | 'arte' | 'logs';
+    mode?: 'publish' | 'draft';
+    category?: string;
+    languageRegister?: string;
+    institute?: string;
+    eventYear?: string;
+    tags?: string[];
+    contentBlocks?: Array<{ id: string; type: string; content: Record<string, unknown> }>;
+    projectId?: string;
+    publishToken?: string;
   } | null>(null);
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishSuccess, setPublishSuccess] = useState(false);
+  const [publishResultMsg, setPublishResultMsg] = useState<string | null>(null);
+  const [openEnviarPath, setOpenEnviarPath] = useState<string | null>(null);
   const [copiedCaption, setCopiedCaption] = useState(false);
 
   // Listener para capturar posts do Studio, handshake pronto e navegação de retorno
   useEffect(() => {
     const handleStudioMessage = (event: MessageEvent) => {
+      if (
+        expectedAurtisticOrigin !== '*' &&
+        event.origin !== expectedAurtisticOrigin
+      ) {
+        return;
+      }
       if (event.data?.type === 'AURTISTIC_EMBED_READY') {
         setIsIframeReady(true);
+        postHubThemeSync();
       }
       if (event.data?.type === 'AURTISTIC_STUDIO_PUBLISH_HUB') {
         const payload = event.data.payload;
@@ -115,7 +182,7 @@ export function AurtisticOrgEmbedFrame({
     };
     window.addEventListener('message', handleStudioMessage);
     return () => window.removeEventListener('message', handleStudioMessage);
-  }, []);
+  }, [expectedAurtisticOrigin, postHubThemeSync]);
 
   const targetPath =
     currentMode === 'studio'
@@ -169,22 +236,39 @@ export function AurtisticOrgEmbedFrame({
     };
   }, [requestKey, aurtisticBase, targetPath]);
 
-  const handleConfirmPublishPost = async () => {
+  const handleConfirmPublishPost = async (overrideMode?: 'publish' | 'draft') => {
     if (!studioPostData) return;
+    const effectiveMode = overrideMode || studioPostData.mode || 'publish';
     setIsPublishing(true);
+    setOpenEnviarPath(null);
+    setPublishResultMsg(null);
     try {
       const res = await fetch('/api/iniciativas/publish-studio-post', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(studioPostData),
+        body: JSON.stringify({
+          ...studioPostData,
+          mode: effectiveMode,
+        }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
+      if (res.ok && data.ok) {
         setPublishSuccess(true);
-        setTimeout(() => {
-          setStudioPostData(null);
-          setPublishSuccess(false);
-        }, 2200);
+        setPublishResultMsg(
+          data.message ||
+            (effectiveMode === 'draft'
+              ? 'Rascunho salvo na sua conta! Abra em /enviar.'
+              : 'Publicado com sucesso no HUB LabDiv!')
+        );
+        if (data.openEnviarUrl) {
+          setOpenEnviarPath(data.openEnviarUrl);
+        } else {
+          setTimeout(() => {
+            setStudioPostData(null);
+            setPublishSuccess(false);
+            setPublishResultMsg(null);
+          }, 2200);
+        }
       } else {
         alert(data.error || 'Erro ao publicar no HUB.');
       }
@@ -296,9 +380,21 @@ export function AurtisticOrgEmbedFrame({
               {/* Textos e Ajustes */}
               <div className="md:col-span-7 space-y-3">
                 <div>
-                  <span className="text-[10px] font-open-sans uppercase tracking-wider text-[#1F9FCF] font-bold block mb-1">
-                    @{studioPostData.orgSlug}
-                  </span>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-[10px] font-open-sans uppercase tracking-wider text-[#1F9FCF] font-bold">
+                      @{studioPostData.orgSlug}
+                    </span>
+                    {studioPostData.hubChannel && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#FFCC00]/15 text-[#FFCC00] font-bold uppercase">
+                        {studioPostData.hubChannel}
+                      </span>
+                    )}
+                    {Array.isArray(studioPostData.contentBlocks) && studioPostData.contentBlocks.length > 0 && (
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {studioPostData.contentBlocks.length} bloco(s)
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={studioPostData.title}
@@ -347,12 +443,20 @@ export function AurtisticOrgEmbedFrame({
             </div>
 
             {publishSuccess ? (
-              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-xs text-emerald-200 flex items-center justify-center gap-2 font-bold animate-in zoom-in-95">
+              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-xs text-emerald-200 flex flex-wrap items-center justify-center gap-2 font-bold animate-in zoom-in-95">
                 <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                <span>Publicado com sucesso no feed do HUB LabDiv!</span>
+                <span>{publishResultMsg || 'Publicado com sucesso no feed do HUB LabDiv!'}</span>
+                {openEnviarPath && (
+                  <Link
+                    href={openEnviarPath}
+                    className="px-3 py-1 rounded-lg bg-[#FFCC00] text-black font-black hover:bg-[#FFD633]"
+                  >
+                    Abrir em /enviar
+                  </Link>
+                )}
               </div>
             ) : (
-              <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+              <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
                 <button
                   type="button"
                   onClick={() => setStudioPostData(null)}
@@ -362,12 +466,20 @@ export function AurtisticOrgEmbedFrame({
                 </button>
                 <button
                   type="button"
-                  onClick={handleConfirmPublishPost}
+                  onClick={() => void handleConfirmPublishPost('draft')}
+                  disabled={isPublishing}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold border border-white/20 bg-white/5 hover:bg-white/10 text-white transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <span>Salvar Rascunho em /enviar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmPublishPost('publish')}
                   disabled={isPublishing}
                   className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-black bg-[#1F9FCF] hover:bg-[#198BB5] text-white shadow-lg shadow-[#1F9FCF]/20 transition-all cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{isPublishing ? 'Publicando...' : 'Confirmar e Publicar'}</span>
+                  <span>{isPublishing ? 'Enviando...' : 'Confirmar e Publicar'}</span>
                 </button>
               </div>
             )}
@@ -526,12 +638,16 @@ export function AurtisticOrgEmbedFrame({
             </div>
           )}
           <iframe
+            ref={iframeRef}
             src={iframeSrc}
             title={currentMode === 'studio' ? 'Studio de Posts Aurtistic' : 'Gestão de Tarefas Aurtistic'}
             loading="eager"
-            onLoad={() => setIsIframeReady(true)}
+            onLoad={() => {
+              setIsIframeReady(true);
+              postHubThemeSync();
+            }}
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
-            className={`w-full ${heightClassName} ${heightClassName.includes('h-full') ? 'flex-1 min-h-[580px]' : ''} border-0 bg-[#07090e] ${loading || !isIframeReady ? 'hidden' : ''}`}
+            className={`w-full ${heightClassName} ${heightClassName.includes('h-full') ? 'flex-1 min-h-[580px]' : ''} border-0 bg-transparent ${loading || !isIframeReady ? 'hidden' : ''}`}
             allow="camera; microphone; clipboard-write; clipboard-read"
           />
         </>

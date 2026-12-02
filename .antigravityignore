@@ -1,0 +1,33 @@
+# Tokless (índices locais)
+.codegraph/
+.projectmem/
+
+# Dependências e builds
+node_modules/
+.next/
+dist/
+build/
+out/
+.vercel/
+.turbo/
+
+# Lockfiles
+*.lock
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+
+# Logs, backups, fontes e mídias pesadas
+*.log
+*.bak
+*.backup
+*.zip
+*.tar.gz
+*.woff
+*.woff2
+*.ttf
+*.otf
+*.ico
+*.mp4
+*.mov
+*.webm

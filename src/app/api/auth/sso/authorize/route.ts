@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { signHubSsoTicket } from '@/lib/auth/sso-ticket';
+import { collectUserHubOrganizations } from '@/lib/aurtistic-base-url';
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -49,31 +50,8 @@ export async function GET(request: Request) {
     .eq('id', user.id)
     .maybeSingle();
 
-  // Mapeia todas as organizações/iniciativas do usuário
-  const orgsSet = new Set<string>();
-  if (profile?.is_labdiv) {
-    orgsSet.add('labdiv');
-  }
-  if (Array.isArray(profile?.member_initiatives)) {
-    profile.member_initiatives.forEach((init: string) => {
-      if (typeof init === 'string' && init.trim()) {
-        const s = init.trim().toLowerCase().replace(/_/g, '-');
-        if (s === 'hackerspace' || s === 'hs') orgsSet.add('hs');
-        else if (s === 'show-da-fisica' || s === 'showdefisica') orgsSet.add('show-da-fisica');
-        else if (s === 'profis' || s === 'pro-fis') orgsSet.add('profis');
-        else orgsSet.add(s);
-      }
-    });
-  }
-
-  if (profile?.role === 'admin' || profile?.role === 'moderator') {
-    orgsSet.add('labdiv');
-    orgsSet.add('show-da-fisica');
-    orgsSet.add('hs');
-    orgsSet.add('profis');
-  }
-
-  const organizations = Array.from(orgsSet);
+  // Mapeia todas as organizações reais do HUB (labdiv, show-da-fisica, hs)
+  const organizations = collectUserHubOrganizations(profile);
   const secret = process.env.HUB_SSO_SECRET || process.env.ADMIN_SECRET_KEY || 'hub-default-sso-secret';
 
   // Extrai nome de usuário ou deriva do nome completo

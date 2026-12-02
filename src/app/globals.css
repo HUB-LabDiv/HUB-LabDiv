@@ -11,6 +11,7 @@
 
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+@source "../../packages/studio-core/src";
 
 /* 💎 Premium Lab-Div Scrollbar Aesthetic - Global Elite Style */
 *::-webkit-scrollbar {
@@ -129,7 +130,7 @@ body::before {
   inset: 0;
   z-index: -1;
   background-image: url('/bg-if.svg');
-  background-size: 1200px 1200px;
+  background-size: 960px 960px;
   background-repeat: repeat;
   background-attachment: fixed;
   pointer-events: none;
@@ -160,21 +161,22 @@ body[data-institution="ifusp"]::before {
   background-image: url('/bg-if.svg') !important;
 }
 
-/* Light mode: 12% subtle opacity, zero collision with text */
+/* Light mode: clearly visible institution patterns */
 :root:not(.dark) body::before {
-  opacity: 0.12;
+  opacity: 0.34;
   pointer-events: none;
 }
 
-/* Dark mode: 6% subtle opacity, zero collision with text */
+/* Dark mode: high-contrast boost so dark-blue formulas pop on #09090B */
 .dark body::before {
-  opacity: 0.06;
+  opacity: 0.44;
+  filter: brightness(1.85) saturate(1.25);
   pointer-events: none;
 }
 
 /* Admin Mode: Subtle opacity */
 .admin-page::before {
-  opacity: 0.06 !important;
+  opacity: 0.18 !important;
   pointer-events: none;
 }
 
@@ -238,6 +240,28 @@ html.dark[data-institution] body:has(.show-da-fisica-root)::before,
   --color-background-dark: #121212;
   --color-background-subtle: #F1F5F9;
   --color-form-dark: #1E1E1E;
+}
+
+@theme inline {
+  /* Tokens Semânticos Dinâmicos do @aurtistic/studio-core */
+  --color-app: var(--bg-app);
+  --color-surface: var(--bg-surface);
+  --color-surface-hover: var(--bg-hover);
+  --color-hover: var(--bg-hover);
+  --color-elevated: var(--bg-elevated);
+  --color-border-subtle: var(--border-subtle);
+  --color-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--text-primary);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-muted: var(--text-muted);
+  --color-muted: var(--text-muted);
+  --color-accent-primary: var(--accent-primary);
+  --color-accent-primary-hover: var(--accent-primary-hover);
+  --color-on-accent-primary: var(--on-accent-primary);
+  --color-accent-secondary: var(--accent-secondary);
+  --color-accent-secondary-hover: var(--accent-secondary-hover);
+  --color-on-accent-secondary: var(--on-accent-secondary);
 }
 
 @layer base {
@@ -1092,4 +1116,538 @@ html.dark[data-institution] body:has(.show-da-fisica-root)::before,
 
 .animate-rocket-launch {
   animation: rocket-launch-fly 0.32s ease-in forwards;
+}
+
+/* =====================================================================
+   @aurtistic/studio-core — 18 TOKENS SEMÂNTICOS & TEMAS INTEGRADOS (M8)
+   Mapeamento completo para :root, personal (purple-gold), .dark, labdiv, show-da-fisica e hs.
+   ===================================================================== */
+:root {
+  --bg-app: #F4F5F8;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #ECEEF3;
+  --bg-hover: #E2E5EC;
+  --border-subtle: #D8DCE6;
+  --border-strong: #BFC5D4;
+  --text-primary: #14161A;
+  --text-secondary: #4E5564;
+  --text-muted: #6E7687;
+  --accent-primary: #0F4780;
+  --accent-primary-hover: #0F6688;
+  --accent-primary-text: #0F4780;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #F5B800;
+  --accent-secondary-hover: #D9A000;
+  --accent-secondary-text: #9A6B00;
+  --on-accent-secondary: #121212;
+  --gradient-brand: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+}
+
+.dark {
+  --bg-app: #09090B;
+  --bg-surface: #14161D;
+  --bg-elevated: #1E212B;
+  --bg-hover: #282C38;
+  --border-subtle: #2A2E39;
+  --border-strong: #3E4454;
+  --text-primary: #F5F5F5;
+  --text-secondary: #A6ADBB;
+  --text-muted: #8B93A3;
+  --accent-primary: #1F9FCF;
+  --accent-primary-hover: #0F4780;
+  --accent-primary-text: #38BDF8;
+  --on-accent-primary: #041222;
+  --accent-secondary: #FFCC00;
+  --accent-secondary-hover: #E6B800;
+  --accent-secondary-text: #FFCC00;
+  --on-accent-secondary: #121212;
+  --gradient-brand: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+}
+
+/* Studio Pessoal (Roxo & Dourado — idêntico ao Aurtistic) */
+[data-org-brand="personal"],
+[data-org-brand="purple-gold"] {
+  --bg-app: #F4F5F8;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #ECEEF3;
+  --bg-hover: #E2E5EC;
+  --border-subtle: #D8DCE6;
+  --border-strong: #BFC5D4;
+  --text-primary: #14161A;
+  --text-secondary: #4E5564;
+  --text-muted: #6E7687;
+  --accent-primary: #7B2CBF;
+  --accent-primary-hover: #6A24A6;
+  --accent-primary-text: #6A24A6;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #F5B800;
+  --accent-secondary-hover: #D9A000;
+  --accent-secondary-text: #9A6B00;
+  --on-accent-secondary: #121212;
+  --gradient-brand: linear-gradient(135deg, #7B2CBF 0%, #F5B800 100%);
+}
+
+.dark [data-org-brand="personal"],
+.dark [data-org-brand="purple-gold"],
+[data-org-brand="personal"][data-theme-mode="dark"],
+[data-org-brand="purple-gold"][data-theme-mode="dark"] {
+  --bg-app: #121212;
+  --bg-surface: #1A1A1A;
+  --bg-elevated: #242424;
+  --bg-hover: #2D2D2D;
+  --border-subtle: #2D2D2D;
+  --border-strong: #3D3D3D;
+  --text-primary: #F5F5F5;
+  --text-secondary: #A0A0A0;
+  --text-muted: #8E8E8E;
+  --accent-primary: #9D4EDD;
+  --accent-primary-hover: #8B3DCA;
+  --accent-primary-text: #9D4EDD;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #FFCC00;
+  --accent-secondary-hover: #E6B800;
+  --accent-secondary-text: #FFCC00;
+  --on-accent-secondary: #121212;
+  --gradient-brand: linear-gradient(135deg, #9D4EDD 0%, #FFCC00 100%);
+}
+
+[data-org-brand="blue-red"] {
+  --accent-primary: #1D4ED8;
+  --accent-primary-hover: #1E40AF;
+  --accent-primary-text: #1D4ED8;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #BE123C;
+  --accent-secondary-hover: #9F1239;
+  --accent-secondary-text: #BE123C;
+  --on-accent-secondary: #FFFFFF;
+  --gradient-brand: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+}
+
+.dark [data-org-brand="blue-red"],
+[data-org-brand="blue-red"][data-theme-mode="dark"] {
+  --bg-app: #121212;
+  --bg-surface: #1A1A1A;
+  --bg-elevated: #242424;
+  --bg-hover: #2D2D2D;
+  --border-subtle: #2D2D2D;
+  --border-strong: #3D3D3D;
+  --text-primary: #F5F5F5;
+  --text-secondary: #A0A0A0;
+  --text-muted: #8E8E8E;
+  --accent-primary: #2563EB;
+  --accent-primary-hover: #1D4ED8;
+  --accent-primary-text: #2563EB;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #E11D48;
+  --accent-secondary-hover: #BE123C;
+  --accent-secondary-text: #E11D48;
+  --on-accent-secondary: #FFFFFF;
+  --gradient-brand: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
+}
+
+/* Tema LabDiv (Light & Dark) */
+html[data-initiative-theme="labdiv"],
+html[data-theme-palette="labdiv"],
+[data-org-brand="labdiv"] {
+  --bg-app: #F0F7FF;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #E6F0FA;
+  --bg-hover: #D9E8F7;
+  --border-subtle: rgba(15, 71, 128, 0.16);
+  --border-strong: rgba(15, 71, 128, 0.30);
+  --text-primary: #0F172A;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
+  --accent-primary: #0F4780;
+  --accent-primary-hover: #0F6688;
+  --accent-primary-text: #0F4780;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #FFCC00;
+  --accent-secondary-hover: #E6B800;
+  --accent-secondary-text: #B45309;
+  --on-accent-secondary: #121212;
+  --gradient-brand: linear-gradient(135deg, #0F4780 0%, #FFCC00 100%);
+}
+
+html.dark[data-initiative-theme="labdiv"],
+html.dark[data-theme-palette="labdiv"],
+.dark [data-org-brand="labdiv"],
+[data-org-brand="labdiv"][data-theme-mode="dark"] {
+  --bg-app: #070C16;
+  --bg-surface: #0D1524;
+  --bg-elevated: #131E33;
+  --bg-hover: #1A2944;
+  --border-subtle: rgba(31, 159, 207, 0.25);
+  --border-strong: rgba(31, 159, 207, 0.45);
+  --text-primary: #F5F5F5;
+  --text-secondary: #A0B3CC;
+  --text-muted: #7C92B0;
+  --accent-primary: #1F9FCF;
+  --accent-primary-hover: #0F4780;
+  --accent-primary-text: #38BDF8;
+  --on-accent-primary: #041222;
+  --accent-secondary: #FFCC00;
+  --accent-secondary-hover: #F14343;
+  --accent-secondary-text: #FFCC00;
+  --on-accent-secondary: #121212;
+  --gradient-brand: linear-gradient(135deg, #1F9FCF 0%, #FFCC00 100%);
+}
+
+/* Tema Show de Física (Light & Dark) */
+html[data-initiative-theme="show-da-fisica"],
+html[data-theme-palette="show-da-fisica"],
+[data-org-brand="show-da-fisica"] {
+  --bg-app: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #EEF4FF;
+  --bg-hover: #E0EBFF;
+  --border-subtle: rgba(0, 47, 254, 0.18);
+  --border-strong: rgba(0, 47, 254, 0.35);
+  --text-primary: #090D1F;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
+  --accent-primary: #002FFE;
+  --accent-primary-hover: #0052CC;
+  --accent-primary-text: #002FFE;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #FFCC00;
+  --accent-secondary-hover: #E6B800;
+  --accent-secondary-text: #B45309;
+  --on-accent-secondary: #040714;
+  --gradient-brand: linear-gradient(135deg, #002FFE 0%, #2563EB 100%);
+}
+
+html.dark[data-initiative-theme="show-da-fisica"],
+html.dark[data-theme-palette="show-da-fisica"],
+.dark [data-org-brand="show-da-fisica"],
+[data-org-brand="show-da-fisica"][data-theme-mode="dark"] {
+  --bg-app: #040714;
+  --bg-surface: #090E24;
+  --bg-elevated: #0F1738;
+  --bg-hover: #16224F;
+  --border-subtle: rgba(0, 212, 255, 0.28);
+  --border-strong: rgba(0, 212, 255, 0.55);
+  --text-primary: #F5F7FF;
+  --text-secondary: #A5B4D4;
+  --text-muted: #7C8DB5;
+  --accent-primary: #00D4FF;
+  --accent-primary-hover: #002FFE;
+  --accent-primary-text: #00D4FF;
+  --on-accent-primary: #040714;
+  --accent-secondary: #FFE600;
+  --accent-secondary-hover: #FFD000;
+  --accent-secondary-text: #FFE600;
+  --on-accent-secondary: #040714;
+  --gradient-brand: linear-gradient(135deg, #00B8E6 0%, #38BDF8 100%);
+}
+
+/* Tema Hackerspace IFUSP / hs (Light & Dark) */
+html[data-initiative-theme="hs"],
+html[data-theme-palette="hs"],
+[data-org-brand="hs"] {
+  --bg-app: #F2FBF6;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #E6F7EE;
+  --bg-hover: #D5F2E3;
+  --border-subtle: rgba(5, 150, 105, 0.20);
+  --border-strong: rgba(5, 150, 105, 0.38);
+  --text-primary: #071912;
+  --text-secondary: #2D5342;
+  --text-muted: #527968;
+  --accent-primary: #059669;
+  --accent-primary-hover: #047857;
+  --accent-primary-text: #047857;
+  --on-accent-primary: #FFFFFF;
+  --accent-secondary: #D97706;
+  --accent-secondary-hover: #B45309;
+  --accent-secondary-text: #B45309;
+  --on-accent-secondary: #FFFFFF;
+  --gradient-brand: linear-gradient(135deg, #059669 0%, #D97706 100%);
+}
+
+html.dark[data-initiative-theme="hs"],
+html.dark[data-theme-palette="hs"],
+.dark [data-org-brand="hs"],
+[data-org-brand="hs"][data-theme-mode="dark"] {
+  --bg-app: #060A08;
+  --bg-surface: #0D1410;
+  --bg-elevated: #131F18;
+  --bg-hover: #1A2C22;
+  --border-subtle: rgba(0, 255, 102, 0.24);
+  --border-strong: rgba(0, 255, 102, 0.45);
+  --text-primary: #F2FFF7;
+  --text-secondary: #9AC7AD;
+  --text-muted: #6C9B80;
+  --accent-primary: #00FF66;
+  --accent-primary-hover: #00CC52;
+  --accent-primary-text: #00FF66;
+  --on-accent-primary: #041A0E;
+  --accent-secondary: #FFCC00;
+  --accent-secondary-hover: #E6B800;
+  --accent-secondary-text: #FFCC00;
+  --on-accent-secondary: #121212;
+  --gradient-brand: linear-gradient(135deg, #00FF66 0%, #FFCC00 100%);
+}
+
+/* Regras estruturais do Studio (Dock Darkroom, Backdrop Cards, Range Slider, Print A4) */
+.studio-dock-dark {
+  color-scheme: dark !important;
+  --bg-app: #0A0A0A !important;
+  --bg-surface: #141414 !important;
+  --bg-elevated: #1F1F1F !important;
+  --bg-hover: #2A2A2A !important;
+  --border-subtle: #2D2D2D !important;
+  --border-strong: #3D3D3D !important;
+  --text-primary: #F5F5F5 !important;
+  --text-secondary: #A0A0A0 !important;
+  --text-muted: #8E8E8E !important;
+  background-color: #0A0A0A !important;
+  color: #F5F5F5 !important;
+}
+
+.aurtistic-studio-root .org-card {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.aurtistic-studio-root .backdrop-card-list {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.aurtistic-studio-root .backdrop-card-inner,
+.aurtistic-studio-root .backdrop-card-focal {
+  background-color: var(--bg-surface);
+}
+
+.aurtistic-studio-root[data-org-brand="show-da-fisica"] .backdrop-card-inner,
+.aurtistic-studio-root[data-org-brand="hs"] .backdrop-card-inner {
+  background-color: var(--bg-app);
+}
+
+.aurtistic-studio-root[data-org-brand="show-da-fisica"] .backdrop-card,
+.aurtistic-studio-root[data-org-brand="show-da-fisica"] .backdrop-card-focal {
+  border-radius: 0 !important;
+  background-color: #F4F7FF !important;
+  border: 1.5px solid #002FFE !important;
+  box-shadow: 0 4px 16px rgba(0, 47, 254, 0.10) !important;
+  padding: 1rem !important;
+}
+.aurtistic-studio-root[data-org-brand="show-da-fisica"] .backdrop-card.backdrop-card-compact {
+  padding: 0.375rem 1rem !important;
+}
+.aurtistic-studio-root[data-org-brand="show-da-fisica"] .backdrop-card.backdrop-card-flush {
+  padding: 0 !important;
+}
+
+.dark [data-org-brand="show-da-fisica"] .backdrop-card,
+.dark [data-org-brand="show-da-fisica"] .backdrop-card-focal,
+[data-org-brand="show-da-fisica"][data-theme-mode="dark"] .backdrop-card,
+[data-org-brand="show-da-fisica"][data-theme-mode="dark"] .backdrop-card-focal {
+  border-radius: 0 !important;
+  background-color: rgba(6, 10, 20, 0.94) !important;
+  border: 1.5px solid #00D4FF !important;
+  box-shadow: 0 0 16px rgba(0, 212, 255, 0.22), inset 0 0 12px rgba(0, 47, 254, 0.12) !important;
+  padding: 1rem !important;
+}
+.dark [data-org-brand="show-da-fisica"] .backdrop-card.backdrop-card-compact,
+[data-org-brand="show-da-fisica"][data-theme-mode="dark"] .backdrop-card.backdrop-card-compact {
+  padding: 0.375rem 1rem !important;
+}
+.dark [data-org-brand="show-da-fisica"] .backdrop-card.backdrop-card-flush,
+[data-org-brand="show-da-fisica"][data-theme-mode="dark"] .backdrop-card.backdrop-card-flush {
+  padding: 0 !important;
+}
+
+.aurtistic-studio-root[data-org-brand="hs"] .backdrop-card,
+.aurtistic-studio-root[data-org-brand="hs"] .backdrop-card-focal {
+  border-radius: 1rem;
+  background-color: #FFFFFF !important;
+  border: 1px solid rgba(5, 150, 105, 0.45) !important;
+  box-shadow: 0 4px 16px rgba(5, 150, 105, 0.10) !important;
+  padding: 1rem !important;
+}
+.aurtistic-studio-root[data-org-brand="hs"] .backdrop-card.backdrop-card-compact {
+  padding: 0.375rem 1rem !important;
+}
+.aurtistic-studio-root[data-org-brand="hs"] .backdrop-card.backdrop-card-flush {
+  padding: 0 !important;
+}
+
+.dark [data-org-brand="hs"] .backdrop-card,
+.dark [data-org-brand="hs"] .backdrop-card-focal,
+[data-org-brand="hs"][data-theme-mode="dark"] .backdrop-card,
+[data-org-brand="hs"][data-theme-mode="dark"] .backdrop-card-focal {
+  border-radius: 1rem;
+  background-color: rgba(8, 16, 12, 0.94) !important;
+  border: 1px solid rgba(0, 255, 102, 0.48) !important;
+  box-shadow: 0 0 16px rgba(0, 255, 102, 0.12), inset 0 0 10px rgba(0, 255, 102, 0.05) !important;
+  padding: 1rem !important;
+}
+.dark [data-org-brand="hs"] .backdrop-card.backdrop-card-compact,
+[data-org-brand="hs"][data-theme-mode="dark"] .backdrop-card.backdrop-card-compact {
+  padding: 0.375rem 1rem !important;
+}
+.dark [data-org-brand="hs"] .backdrop-card.backdrop-card-flush,
+[data-org-brand="hs"][data-theme-mode="dark"] .backdrop-card.backdrop-card-flush {
+  padding: 0 !important;
+}
+
+.studio-range-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--text-muted, #94a3b8) 28%, transparent);
+  outline: none;
+  cursor: pointer;
+}
+.studio-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -4.5px;
+  border-radius: 9999px;
+  background: var(--accent-secondary, #FFCC00);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: ew-resize;
+}
+.studio-range-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--accent-secondary, #FFCC00);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: ew-resize;
+}
+
+@media print {
+  body[data-studio-latex-print="true"] * {
+    visibility: hidden;
+  }
+  body[data-studio-latex-print="true"] .studio-latex-a4-sheet,
+  body[data-studio-latex-print="true"] .studio-latex-a4-sheet * {
+    visibility: visible;
+  }
+  body[data-studio-latex-print="true"] .studio-latex-a4-sheet {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+}
+
+/* =====================================================================
+   @aurtistic/studio-core — Folha Word/Docs & Chips KaTeX (Wave 0)
+   ===================================================================== */
+.studio-doc-sheet {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+
+.studio-doc-sheet :is(h1, h2, h3, strong) {
+  color: var(--text-primary);
+}
+
+.studio-doc-sheet blockquote {
+  border-left: 3px solid var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 6%, transparent);
+  padding: 0.5rem 0.875rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.studio-doc-sheet mark {
+  background-color: color-mix(in srgb, var(--accent-secondary) 36%, transparent);
+  color: var(--text-primary);
+  padding: 0.05rem 0.25rem;
+  border-radius: 0.25rem;
+}
+
+.studio-math-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  margin: 0 0.125rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 38%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-elevated));
+  color: var(--text-primary);
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.studio-math-chip:hover {
+  border-color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 16%, var(--bg-elevated));
+}
+
+/* ============================================================
+   Wave 3 — Motion Primitivos (ReactiveCard, MagneticButton)
+   GPU-only: usar transform e opacity — zero layout thrashing.
+   ============================================================ */
+
+[data-reactive-card="true"] {
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+button,
+[role="button"],
+a[href] {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-studio-precision="true"] button,
+[data-studio-precision="true"] [role="button"],
+[data-no-magnetic] button,
+[data-no-magnetic] [role="button"],
+[data-dnd-zone] button,
+[data-vault-select] button,
+[data-photo-inspect] button,
+[data-context-menu] button {
+  transition: none !important;
+  transform: none !important;
+}
+
+.splash-expand {
+  will-change: clip-path, opacity;
+  transform: translateZ(0);
+}
+
+.pill-indicator {
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reactive-card="true"],
+  .splash-expand,
+  .pill-indicator {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+
+  button,
+  [role="button"],
+  a[href] {
+    transition: none !important;
+    transform: none !important;
+  }
 }

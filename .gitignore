@@ -117,3 +117,7 @@ desktop/dist/
 desktop/release/
 desktop/build-meta.json
 
+.projectmem/events.jsonl
+.projectmem/watch.pid
+.projectmem/watch.log
+.projectmem/structure.json

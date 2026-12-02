@@ -17,11 +17,14 @@ import {
 import { Block } from '@/app/enviar/schema';
 import { useSubmissionStore } from '@/store/useSubmissionStore';
 import { GlossaryModal } from '../GlossaryModal';
+import { SendTextToLogsModal } from '../SendTextToLogsModal';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import 'katex/dist/katex.min.css';
+import { SDOCX_SANITIZE_SCHEMA } from '@/lib/sdocx-sanitize-schema';
 
 interface TextBlockProps {
     block: Block;
@@ -373,6 +376,8 @@ export default function TextBlock({ block, isActive }: TextBlockProps) {
 
     const [showGlossaryModal, setShowGlossaryModal] = useState(false);
     const [glossarySearchTerm, setGlossarySearchTerm] = useState('');
+    const [showSendToLogsModal, setShowSendToLogsModal] = useState(false);
+    const [logsInitialContent, setLogsInitialContent] = useState('');
     const [localPreview, setLocalPreview] = useState(false);
     const [currentLineAlign, setCurrentLineAlign] = useState<TextAlign>('left');
 
@@ -631,6 +636,16 @@ export default function TextBlock({ block, isActive }: TextBlockProps) {
         setShowGlossaryModal(true);
     };
 
+    const lastSentToLogsAt = (block.content as { lastSentToLogsAt?: string }).lastSentToLogsAt;
+    const hasTextContent =
+        textContent.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim().length > 0;
+
+    const openSendToLogsModal = () => {
+        const currentContent = editorRef.current?.innerHTML ?? textContent;
+        setLogsInitialContent(currentContent);
+        setShowSendToLogsModal(true);
+    };
+
     const toolBtnClass = "w-8 h-8 flex items-center justify-center rounded transition-colors text-gray-400 hover:text-white hover:bg-gray-700/60 shrink-0";
     const toolBtnActive = "w-8 h-8 flex items-center justify-center rounded transition-colors text-brand-yellow bg-brand-yellow/10 border border-brand-yellow/20 shrink-0";
     const dividerClass = "w-px h-5 bg-gray-700/60 mx-1 shrink-0";
@@ -871,6 +886,18 @@ export default function TextBlock({ block, isActive }: TextBlockProps) {
                         <button onMouseDown={(e) => e.preventDefault()} onClick={sendToGlossary} className={toolBtnClass} title="Adicionar ao Glossário">
                             <span className="material-symbols-outlined text-[18px]">menu_book</span>
                         </button>
+
+                        <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={openSendToLogsModal}
+                            disabled={!hasTextContent}
+                            className="px-2.5 h-8 flex items-center gap-1.5 rounded transition-colors text-xs font-bold shrink-0 bg-brand-red/15 text-brand-red border border-brand-red/30 hover:bg-brand-red/25 disabled:opacity-40 disabled:cursor-not-allowed"
+                            title="Enviar este texto para moderação nos Logs"
+                        >
+                            <span className="material-symbols-outlined text-[16px]">bolt</span>
+                            <span className="hidden sm:inline">Enviar aos Logs</span>
+                        </button>
                         
                     </div>
                 </div>
@@ -898,7 +925,7 @@ export default function TextBlock({ block, isActive }: TextBlockProps) {
                         {textContent ? (
                             <div className="prose prose-sm dark:prose-invert max-w-none break-words [&_*]:max-w-full [&_*]:break-words [&_*]:[overflow-wrap:anywhere] prose-headings:break-words prose-headings:max-w-full prose-headings:text-white prose-headings:m-0 prose-headings:mb-3 prose-p:text-gray-300 prose-p:break-words prose-p:m-0 prose-p:mb-2 prose-strong:text-white prose-code:text-brand-yellow prose-code:bg-gray-800 prose-code:px-1 prose-code:rounded prose-blockquote:border-brand-blue prose-blockquote:text-gray-400 prose-hr:border-gray-700 prose-ol:pl-6 prose-ul:pl-6 [&_table]:w-full [&_table]:border-collapse [&_table]:border [&_table]:border-gray-700 [&_table]:my-3 [&_th]:text-[13px] [&_th]:font-semibold [&_th]:text-gray-200 [&_th]:bg-gray-800/80 [&_th]:p-2.5 [&_th]:border [&_th]:border-gray-700 [&_th]:text-left [&_th]:align-middle [&_th]:m-0 [&_td]:text-[13px] [&_td]:font-normal [&_td]:text-gray-300 [&_td]:p-2.5 [&_td]:border [&_td]:border-gray-700 [&_td]:align-middle [&_td]:m-0 [&_th>*]:text-[13px] [&_th>*]:m-0 [&_th>*]:font-semibold [&_td>*]:text-[13px] [&_td>*]:m-0">
                             {localPreview || /\$[^\$]+\$/.test(textContent) || /\$\$[\s\S]+\$\$/.test(textContent) ? (
-                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, rehypeKatex]}>
+                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, [rehypeSanitize, SDOCX_SANITIZE_SCHEMA], rehypeKatex]}>
                                     {textContent}
                                 </ReactMarkdown>
                             ) : /<[a-z][\s\S]*>/i.test(textContent) ? (
@@ -906,7 +933,7 @@ export default function TextBlock({ block, isActive }: TextBlockProps) {
                             ) : (
                                 processAlignedText(textContent).map((segment, idx) => (
                                     <div key={idx} style={{ textAlign: segment.align }}>
-                                        <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, rehypeKatex]}>
+                                        <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, [rehypeSanitize, SDOCX_SANITIZE_SCHEMA], rehypeKatex]}>
                                             {segment.text}
                                         </ReactMarkdown>
                                     </div>
@@ -919,12 +946,20 @@ export default function TextBlock({ block, isActive }: TextBlockProps) {
             </div>
 
             {/* Status Bar / Footer */}
-            {isActive && (
-                <div className="flex items-center justify-between px-2 sm:px-6 mt-3 text-[10px] text-gray-500 font-mono">
-                    <div className="flex items-center gap-3">
+            {isActive ? (
+                <div className="flex items-center justify-between gap-3 flex-wrap px-2 sm:px-6 mt-3 text-[10px] text-gray-500 font-mono">
+                    <div className="flex items-center gap-3 flex-wrap">
                         <span className="uppercase tracking-widest">
                             {(editorRef.current?.innerText || textContent.replace(/<[^>]*>/g, '').trim()).length} Caracteres
                         </span>
+                        {lastSentToLogsAt && (
+                            <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-sans font-semibold text-[11px]"
+                                title={`Enviado aos Logs em ${new Date(lastSentToLogsAt).toLocaleString('pt-BR')}`}
+                            >
+                                ✓ Enviado aos Logs
+                            </span>
+                        )}
                     </div>
                     <button
                         onClick={() => setLocalPreview(!localPreview)}
@@ -934,10 +969,32 @@ export default function TextBlock({ block, isActive }: TextBlockProps) {
                         {localPreview ? 'Modo Edição' : 'Preview KaTeX'}
                     </button>
                 </div>
+            ) : (
+                lastSentToLogsAt && (
+                    <div className="flex items-center justify-end px-2 sm:px-6 mt-2">
+                        <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-sans font-semibold text-[11px]"
+                            title={`Enviado aos Logs em ${new Date(lastSentToLogsAt).toLocaleString('pt-BR')}`}
+                        >
+                            ✓ Enviado aos Logs
+                        </span>
+                    </div>
+                )
             )}
 
             {showGlossaryModal && (
                 <GlossaryModal isOpen={showGlossaryModal} onClose={() => setShowGlossaryModal(false)} initialSearchTerm={glossarySearchTerm} />
+            )}
+
+            {showSendToLogsModal && (
+                <SendTextToLogsModal
+                    isOpen={showSendToLogsModal}
+                    onClose={() => setShowSendToLogsModal(false)}
+                    initialContent={logsInitialContent}
+                    onSentSuccess={(sentAtIso) => {
+                        updateBlock(block.id, { lastSentToLogsAt: sentAtIso });
+                    }}
+                />
             )}
         </div>
     );

@@ -18,7 +18,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import 'katex/dist/katex.min.css';
+import { SDOCX_SANITIZE_SCHEMA } from '@/lib/sdocx-sanitize-schema';
 
 import { processAlignedText } from '@/lib/textAlignment';
 import { SdocxHeroImage, SdocxInlineImage } from '@/components/reading/SdocxImageBlock';
@@ -26,6 +28,8 @@ import { ImageCarouselClient } from '@/app/arquivo/[id]/ImageCarouselClient';
 import { PostQuiz } from '@/components/media/PostQuiz';
 import { formatYoutubeUrl, getPdfEmbedUrl } from '@/lib/media-utils';
 import { Block } from '@/app/enviar/schema';
+import { AurtisticStreamPlayer, isAurtisticStreamUrl } from '@/components/reading/AurtisticStreamPlayer';
+import { AurtisticFileViewer } from '@/components/reading/AurtisticFileViewer';
 
 interface SdocxArticleRendererProps {
     blocks: Block[] | any[];
@@ -198,7 +202,7 @@ export function SdocxArticleRenderer({
                                     ) : (
                                         processAlignedText(textContent).map((segment, segIdx) => (
                                             <div key={segIdx} style={{ textAlign: segment.align }}>
-                                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, rehypeKatex]}>
+                                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, [rehypeSanitize, SDOCX_SANITIZE_SCHEMA], rehypeKatex]}>
                                                     {segment.text}
                                                 </ReactMarkdown>
                                             </div>
@@ -239,7 +243,7 @@ export function SdocxArticleRenderer({
                                     <div className="text-sm text-gray-200 font-sans leading-relaxed">
                                         {processAlignedText(text).map((seg: any, segIdx: number) => (
                                             <div key={segIdx} style={{ textAlign: seg.align }}>
-                                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, rehypeKatex]}>
+                                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeRaw, [rehypeSanitize, SDOCX_SANITIZE_SCHEMA], rehypeKatex]}>
                                                     {seg.text}
                                                 </ReactMarkdown>
                                             </div>
@@ -439,6 +443,20 @@ export function SdocxArticleRenderer({
                         const isGif = videoUrl.toLowerCase().endsWith('.gif') || videoUrl.startsWith('data:image/gif');
 
                         if (videoUrl) {
+                            if (isAurtisticStreamUrl(videoUrl)) {
+                                return (
+                                    <div key={blockKey} className="w-full my-4">
+                                        <AurtisticStreamPlayer
+                                            url={videoUrl}
+                                            posterUrl={block.content?.posterUrl}
+                                            caption={caption}
+                                            title={altText || caption}
+                                        />
+                                        {altText && <span className="sr-only">{altText}</span>}
+                                    </div>
+                                );
+                            }
+
                             return (
                                 <figure key={blockKey} className="w-full flex flex-col gap-2 my-4">
                                     <div className="rounded-2xl overflow-hidden border border-white/10 aspect-video bg-black shadow-xl">
@@ -723,6 +741,42 @@ export function SdocxArticleRenderer({
                                 ) : (
                                     <p className="text-xs text-gray-400 font-sans">Simulação interativa em desenvolvimento.</p>
                                 )}
+                            </div>
+                        );
+                    }
+
+                    case 'glossary': {
+                        const terms = Array.isArray(block.content?.terms)
+                            ? (block.content.terms as Array<{ term?: string; definition?: string }>).filter(
+                                  (t) => t?.term?.trim()
+                              )
+                            : [];
+                        if (terms.length === 0) return null;
+
+                        return (
+                            <div key={blockKey} className="p-5 sm:p-6 bg-white/5 border border-white/10 rounded-2xl space-y-3 my-6 shadow-sm">
+                                <div className="flex items-center gap-2 text-brand-red">
+                                    <span className="material-symbols-outlined text-2xl">dictionary</span>
+                                    <span className="text-xs font-bukra font-bold uppercase tracking-wider text-gray-200">
+                                        Glossário
+                                    </span>
+                                </div>
+                                <dl className="space-y-2">
+                                    {terms.map((item, idx) => (
+                                        <div key={idx} className="text-xs leading-relaxed">
+                                            <dt className="font-bold text-white inline">{item.term}: </dt>
+                                            <dd className="text-gray-300 inline">{item.definition}</dd>
+                                        </div>
+                                    ))}
+                                </dl>
+                            </div>
+                        );
+                    }
+
+                    case 'file_viewer': {
+                        return (
+                            <div key={blockKey} className="w-full my-4">
+                                <AurtisticFileViewer content={block.content} />
                             </div>
                         );
                     }

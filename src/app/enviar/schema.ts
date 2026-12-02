@@ -13,7 +13,7 @@ import { z } from 'zod';
 
 export const blockTypeSchema = z.enum([
     // Media
-    'text', 'image', 'carousel', 'audio', '3d_object', 'video', 'web_game', 'web_page', 'pdf', 'notes', 'reference', 'drive', 'link',
+    'text', 'image', 'carousel', 'audio', '3d_object', 'video', 'web_game', 'web_page', 'pdf', 'notes', 'reference', 'drive', 'link', 'file_viewer',
     // Pedagogical
     'quiz', 'reflection', 'context_history', 'context_social', 'context_political', 'context_world_object', 'context_object_world', 'glossary'
 ]);
@@ -26,6 +26,22 @@ export const blockSchema = z.object({
 
 export type BlockType = z.infer<typeof blockTypeSchema>;
 export type Block = z.infer<typeof blockSchema>;
+
+export interface TextBlockContentMeta {
+    text?: string;
+    lastSentToLogsAt?: string;
+}
+
+export interface FileViewerBlockContent {
+    url: string;
+    previewUrl?: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes?: number;
+    storageKind?: 'cloudinary' | 'edge_permanent' | 'drive' | 'local';
+    ccAssetId?: string;
+    caption?: string;
+}
 
 export const submissionSchema = z.object({
     title: z.string().min(3, 'Título deve ter pelo menos 3 caracteres').max(60, 'Título muito longo (máx 60)').default(''),

@@ -13,6 +13,7 @@
 
 
 import React, { Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { SplashExpand } from '@/components/ui/SplashExpand';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -130,6 +131,18 @@ function SidebarLeftInner({ userId }: { userId?: string }) {
     const [isLoading, setIsLoading] = React.useState(true);
     const { trackEvent } = useTelemetry();
     const [mounted, setMounted] = React.useState(false);
+    const [launchMenuKey, setLaunchMenuKey] = React.useState<string | null>(null);
+    const currentLaunchKey = `${pathname}:${isSidebarCollapsed ? '1' : '0'}`;
+    const currentReturnPath = React.useMemo(() => {
+        const qs = searchParams.toString();
+        const full = qs ? `${pathname}?${qs}` : pathname || '/';
+        return full.startsWith('/studio') ? '/' : full;
+    }, [pathname, searchParams]);
+    const studioLaunchHref = `/studio?returnTo=${encodeURIComponent(currentReturnPath)}`;
+    const isLaunchMenuOpen = isSidebarCollapsed && launchMenuKey === currentLaunchKey;
+    const [launchMenuPos, setLaunchMenuPos] = React.useState<{ top: number; left: number }>({ top: 0, left: 0 });
+    const launchTriggerRef = React.useRef<HTMLButtonElement>(null);
+    const launchPopoverRef = React.useRef<HTMLDivElement>(null);
 
     // Accordion state
     const [expandedAxes, setExpandedAxes] = React.useState<Record<string, boolean>>({
@@ -141,6 +154,47 @@ function SidebarLeftInner({ userId }: { userId?: string }) {
     React.useEffect(() => {
         setMounted(true);
     }, []);
+
+    React.useEffect(() => {
+        if (!isLaunchMenuOpen) return;
+
+        const updatePosition = () => {
+            if (!launchTriggerRef.current) return;
+            const rect = launchTriggerRef.current.getBoundingClientRect();
+            setLaunchMenuPos({
+                top: rect.top,
+                left: rect.right + 12,
+            });
+        };
+
+        updatePosition();
+
+        const handleClickOutside = (event: MouseEvent) => {
+            const target = event.target as Node;
+            if (
+                launchTriggerRef.current?.contains(target) ||
+                launchPopoverRef.current?.contains(target)
+            ) {
+                return;
+            }
+            setLaunchMenuKey(null);
+        };
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setLaunchMenuKey(null);
+            }
+        };
+
+        document.addEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('resize', updatePosition);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('resize', updatePosition);
+        };
+    }, [isLaunchMenuOpen]);
 
     // Auto-expand active axis based on current route
     React.useEffect(() => {
@@ -348,25 +402,106 @@ function SidebarLeftInner({ userId }: { userId?: string }) {
                         </Link>
                     </div>
                 )
-            ) : (
-                <div className={`mb-3 ${isSidebarCollapsed ? 'flex justify-center' : 'px-2'}`}>
-                    <Link
-                        href="/enviar"
+            ) : !isSidebarCollapsed ? (
+                <div className="mb-3 px-2">
+                    <div
                         data-tour="desktop-fab-enviar"
-                        className={`flex items-center justify-center gap-2.5 bg-brand-blue hover:bg-brand-blue-hover text-white shadow-lg shadow-brand-blue/25 transition-all duration-200 group active:scale-95 ${
-                            isSidebarCollapsed 
-                                ? 'size-11 rounded-2xl' 
-                                : 'w-full py-2.5 px-4 rounded-xl'
-                        }`}
-                        title="Lançar à Órbita"
+                        className="w-full rounded-2xl bg-brand-blue text-white p-2 shadow-lg shadow-brand-blue/25 border border-white/15"
                     >
-                        <span className="material-symbols-outlined text-xl group-hover:-translate-y-0.5 transition-transform">rocket_launch</span>
-                        {!isSidebarCollapsed && (
-                            <span className="font-bukra text-xs font-black uppercase tracking-wider">
+                        <div className="flex items-center justify-center gap-1.5 pb-1.5">
+                            <span className="material-symbols-outlined text-[16px]">rocket_launch</span>
+                            <span className="font-bukra text-[11px] font-black uppercase tracking-wider">
                                 Lançar à Órbita
                             </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                            <Link
+                                href="/enviar"
+                                title="Usar material pronto"
+                                onClick={() => trackEvent('TAB_CHANGE', { tab: 'Lançar: Montar', href: '/enviar' })}
+                                className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-bukra font-bold transition-all active:scale-95"
+                            >
+                                <span className="material-symbols-outlined text-[15px]">upload_file</span>
+                                <span>Montar</span>
+                            </Link>
+                            <Link
+                                href={studioLaunchHref}
+                                title="Abrir o Studio"
+                                onClick={() => trackEvent('TAB_CHANGE', { tab: 'Lançar: Criar', href: studioLaunchHref })}
+                                className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-[#FFCC00] hover:bg-[#FFD633] text-slate-950 text-[11px] font-bukra font-black transition-all active:scale-95 shadow-sm"
+                            >
+                                <span className="material-symbols-outlined text-[15px]">brush</span>
+                                <span>Criar</span>
+                            </Link>
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                <div className="mb-3 flex justify-center relative">
+                    <button
+                        ref={launchTriggerRef}
+                        type="button"
+                        data-tour="desktop-fab-enviar"
+                        onClick={() => setLaunchMenuKey((prev) => (prev === currentLaunchKey ? null : currentLaunchKey))}
+                        aria-expanded={isLaunchMenuOpen}
+                        aria-haspopup="menu"
+                        aria-label="Lançar à Órbita"
+                        title="Lançar à Órbita"
+                        className="size-11 rounded-2xl bg-brand-blue hover:bg-brand-blue-hover text-white flex items-center justify-center shadow-lg shadow-brand-blue/25 transition-all duration-200 group active:scale-95 cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-xl group-hover:-translate-y-0.5 transition-transform">rocket_launch</span>
+                    </button>
+
+                    {isLaunchMenuOpen &&
+                        createPortal(
+                            <div
+                                ref={launchPopoverRef}
+                                role="menu"
+                                aria-label="Opções para Lançar à Órbita"
+                                style={{ top: `${launchMenuPos.top}px`, left: `${launchMenuPos.left}px` }}
+                                className="fixed z-[120] w-56 p-2 rounded-2xl bg-white dark:bg-[#161b26] border border-gray-200 dark:border-white/15 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+                            >
+                                <div className="px-2.5 py-1.5 text-[10px] font-bukra font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
+                                    <span className="material-symbols-outlined text-[14px] text-brand-blue">rocket_launch</span>
+                                    <span>Lançar à Órbita</span>
+                                </div>
+                                <div className="flex flex-col gap-1 mt-1">
+                                    <Link
+                                        href="/enviar"
+                                        role="menuitem"
+                                        title="Usar material pronto"
+                                        onClick={() => {
+                                            trackEvent('TAB_CHANGE', { tab: 'Lançar: Montar', href: '/enviar' });
+                                            setLaunchMenuKey(null);
+                                        }}
+                                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-brand-blue/10 dark:hover:bg-white/10 transition-colors"
+                                    >
+                                        <span className="material-symbols-outlined text-[18px] text-brand-blue">upload_file</span>
+                                        <div className="flex flex-col">
+                                            <span className="text-xs font-bukra font-bold text-gray-900 dark:text-white">Montar</span>
+                                            <span className="text-[10px] text-gray-500 dark:text-gray-400">Usar material pronto</span>
+                                        </div>
+                                    </Link>
+                                    <Link
+                                        href={studioLaunchHref}
+                                        role="menuitem"
+                                        title="Abrir o Studio"
+                                        onClick={() => {
+                                            trackEvent('TAB_CHANGE', { tab: 'Lançar: Criar', href: studioLaunchHref });
+                                            setLaunchMenuKey(null);
+                                        }}
+                                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-brand-blue/10 dark:hover:bg-white/10 transition-colors"
+                                    >
+                                        <span className="material-symbols-outlined text-[18px] text-[#1F9FCF]">brush</span>
+                                        <div className="flex flex-col">
+                                            <span className="text-xs font-bukra font-bold text-gray-900 dark:text-white">Criar</span>
+                                            <span className="text-[10px] text-gray-500 dark:text-gray-400">Abrir o Studio</span>
+                                        </div>
+                                    </Link>
+                                </div>
+                            </div>,
+                            document.body
                         )}
-                    </Link>
                 </div>
             )}
 

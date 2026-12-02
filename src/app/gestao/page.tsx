@@ -12,6 +12,7 @@
  */
 
 import React, { Suspense } from 'react';
+import { redirect } from 'next/navigation';
 import { MainLayoutWrapper } from '@/components/layout/MainLayoutWrapper';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { getAdminSessionRole } from '@/app/actions/admin';
@@ -56,11 +57,15 @@ export default async function GestaoPage({
   const initialOrg =
     params.org === 'show-da-fisica' || params.org === 'show_da_fisica'
       ? 'show-da-fisica'
-      : params.org === 'profis' || params.org === 'pro-fis' || params.org === 'pro_fis'
-        ? 'profis'
-        : params.org === 'hs' || params.org === 'hackerspace'
-          ? 'hs'
-          : 'labdiv';
+      : params.org === 'hs' || params.org === 'hackerspace'
+        ? 'hs'
+        : 'labdiv';
+
+  if (params.tab === 'studio') {
+    redirect(
+      `/studio?org=${encodeURIComponent(initialOrg)}&returnTo=${encodeURIComponent(`/gestao?org=${initialOrg}`)}`
+    );
+  }
 
   return (
     <MainLayoutWrapper userId={user?.id}>

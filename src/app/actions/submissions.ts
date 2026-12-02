@@ -12,11 +12,12 @@
  */
 
 
+import crypto from 'node:crypto';
 import { createServerSupabase, createSupabaseStatic } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
 import { PostDTO, mapToPostDTO, mapToAdminPostDTO } from '@/dtos/media';
 import { unstable_cache, revalidatePath } from 'next/cache';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { after } from 'next/server';
 import { SubmissionSchema } from '@/lib/validations';
 import { z } from 'zod';
@@ -24,6 +25,203 @@ import { sendAutomaticNotification } from './notifications';
 import { postMatchesMediaTypes } from '@/lib/media-utils';
 import { verifyAdminToken } from '@/lib/auth/admin-token';
 import { getProfileDisplayName } from '@/lib/profile-visibility';
+import type { Block } from '@/app/enviar/schema';
+import type { HubCcPromoteResponse } from '@/lib/aurtistic-union-contracts';
+import { resolveAurtisticServerBaseUrlFromHost } from '@/lib/aurtistic-base-url';
+
+async function resolveAurtisticBaseUrlForPromote(): Promise<string> {
+    const headerList = await headers();
+    const host = headerList.get('x-forwarded-host') || headerList.get('host') || '';
+    return resolveAurtisticServerBaseUrlFromHost(host);
+}
+
+function collectSubmissionCcAssetIds(blocks: Block[]): string[] {
+    const assetIds = new Set<string>();
+    const collectFromObj = (obj: unknown) => {
+        if (!obj || typeof obj !== 'object') return;
+        const record = obj as Record<string, unknown>;
+        if (typeof record.ccAssetId === 'string' && record.ccAssetId.trim()) {
+            assetIds.add(record.ccAssetId.trim());
+        }
+        if (Array.isArray(record.ccAssetIds)) {
+            for (const id of record.ccAssetIds) {
+                if (typeof id === 'string' && id.trim()) assetIds.add(id.trim());
+            }
+        }
+    };
+
+    for (const block of blocks) {
+        if (!block || !block.content || typeof block.content !== 'object') continue;
+        const content = block.content as Record<string, unknown>;
+        collectFromObj(content);
+
+        if (block.type === 'carousel') {
+            for (const listKey of ['urls', 'items', 'images', 'slides'] as const) {
+                const list = content[listKey];
+                if (Array.isArray(list)) {
+                    for (const entry of list) collectFromObj(entry);
+                }
+            }
+            if (content.itemsMeta && typeof content.itemsMeta === 'object') {
+                for (const metaVal of Object.values(content.itemsMeta as Record<string, unknown>)) {
+                    collectFromObj(metaVal);
+                }
+            }
+        }
+    }
+
+    return Array.from(assetIds);
+}
+
+function rewriteSubmissionBlocksWithPromotedUrls(blocks: Block[], promoteRes: HubCcPromoteResponse): Block[] {
+    const urlMap = promoteRes.urlMap || {};
+    const byAssetId = new Map((promoteRes.promoted || []).map((item) => [item.ccAssetId, item]));
+
+    const resolveMappedUrl = (ccAssetId: string | undefined, rawUrl: unknown): string | undefined => {
+        if (typeof rawUrl === 'string' && urlMap[rawUrl]) return urlMap[rawUrl];
+        if (ccAssetId && urlMap[ccAssetId]) return urlMap[ccAssetId];
+        if (ccAssetId) {
+            const promoted = byAssetId.get(ccAssetId);
+            if (promoted?.publicUrl) return promoted.publicUrl;
+        }
+        return undefined;
+    };
+
+    const rewriteEntry = (record: Record<string, unknown>): Record<string, unknown> => {
+        const next: Record<string, unknown> = { ...record };
+        const ccId = typeof next.ccAssetId === 'string' ? next.ccAssetId.trim() : undefined;
+        const itemInfo = ccId ? byAssetId.get(ccId) : undefined;
+        const mappedMainUrl = resolveMappedUrl(ccId, next.url) || resolveMappedUrl(ccId, next.previewUrl);
+        const mappedPreviewUrl =
+            resolveMappedUrl(ccId, next.previewUrl) || itemInfo?.previewUrl || mappedMainUrl;
+
+        if (mappedMainUrl) {
+            next.url = mappedMainUrl;
+        }
+        if (mappedPreviewUrl && (typeof next.previewUrl === 'string' || itemInfo?.previewUrl || mappedMainUrl)) {
+            next.previewUrl = mappedPreviewUrl;
+        }
+        if (itemInfo?.posterUrl) {
+            next.posterUrl = itemInfo.posterUrl;
+        }
+        if (next.status === 'draft_staged' && (mappedMainUrl || itemInfo?.status === 'published_cc')) {
+            next.status = 'published_cc';
+        }
+        return next;
+    };
+
+    return blocks.map((block) => {
+        if (!block || !block.content || typeof block.content !== 'object') return block;
+        const nextContent = rewriteEntry(block.content as Record<string, unknown>);
+
+        if (block.type === 'carousel') {
+            for (const listKey of ['urls', 'items', 'images', 'slides'] as const) {
+                const list = nextContent[listKey];
+                if (Array.isArray(list)) {
+                    nextContent[listKey] = list.map((entry) => {
+                        if (typeof entry === 'string') return urlMap[entry] || entry;
+                        if (entry && typeof entry === 'object') {
+                            return rewriteEntry(entry as Record<string, unknown>);
+                        }
+                        return entry;
+                    });
+                }
+            }
+            if (nextContent.itemsMeta && typeof nextContent.itemsMeta === 'object' && !Array.isArray(nextContent.itemsMeta)) {
+                const updatedMeta: Record<string, unknown> = {};
+                for (const [keyUrl, rawMeta] of Object.entries(nextContent.itemsMeta as Record<string, unknown>)) {
+                    const metaObj =
+                        rawMeta && typeof rawMeta === 'object'
+                            ? rewriteEntry(rawMeta as Record<string, unknown>)
+                            : rawMeta;
+                    const ccId =
+                        metaObj && typeof metaObj === 'object' && typeof (metaObj as Record<string, unknown>).ccAssetId === 'string'
+                            ? String((metaObj as Record<string, unknown>).ccAssetId).trim()
+                            : undefined;
+                    const mappedKey = resolveMappedUrl(ccId, keyUrl) || keyUrl;
+                    updatedMeta[mappedKey] = metaObj;
+                }
+                nextContent.itemsMeta = updatedMeta;
+            }
+        }
+
+        return { ...block, content: nextContent };
+    });
+}
+
+async function promoteCcAssetsBeforeSubmissionPersist(opts: {
+    mediaUrl?: string;
+    contentBlocks?: unknown;
+    hubPostId: string | null;
+}): Promise<{ mediaUrl?: string; contentBlocks?: unknown }> {
+    let parsedBlocks: Block[] | null = null;
+    let blocksCameFromMediaUrl = false;
+
+    if (Array.isArray(opts.contentBlocks)) {
+        parsedBlocks = opts.contentBlocks as Block[];
+    } else if (typeof opts.mediaUrl === 'string' && opts.mediaUrl.trim().startsWith('[')) {
+        try {
+            const parsed = JSON.parse(opts.mediaUrl);
+            if (Array.isArray(parsed)) {
+                parsedBlocks = parsed as Block[];
+                blocksCameFromMediaUrl = true;
+            }
+        } catch {
+            // Não é JSON de blocos
+        }
+    }
+
+    if (!parsedBlocks || parsedBlocks.length === 0) {
+        return { mediaUrl: opts.mediaUrl, contentBlocks: opts.contentBlocks };
+    }
+
+    const assetIds = collectSubmissionCcAssetIds(parsedBlocks);
+    if (assetIds.length === 0) {
+        return { mediaUrl: opts.mediaUrl, contentBlocks: opts.contentBlocks };
+    }
+
+    try {
+        const aurtisticBase = await resolveAurtisticBaseUrlForPromote();
+        const s2sSecret = process.env.HUB_SSO_SECRET || process.env.ADMIN_SECRET_KEY || 'hub-default-sso-secret';
+        const bodyStr = JSON.stringify({ assetIds, hubPostId: opts.hubPostId || null });
+        const hmac = crypto.createHmac('sha256', s2sSecret).update(bodyStr).digest('hex');
+
+        const res = await fetch(`${aurtisticBase}/api/hub/cc-promote`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${s2sSecret}`,
+                'x-hub-signature': hmac,
+            },
+            body: bodyStr,
+            signal: AbortSignal.timeout(15000),
+        });
+
+        if (!res.ok) {
+            return { mediaUrl: opts.mediaUrl, contentBlocks: opts.contentBlocks };
+        }
+
+        const promoteData = (await res.json().catch(() => null)) as HubCcPromoteResponse | null;
+        if (!promoteData?.ok) {
+            return { mediaUrl: opts.mediaUrl, contentBlocks: opts.contentBlocks };
+        }
+
+        const rewrittenBlocks = rewriteSubmissionBlocksWithPromotedUrls(parsedBlocks, promoteData);
+        const nextMediaUrl = blocksCameFromMediaUrl
+            ? JSON.stringify(rewrittenBlocks)
+            : typeof opts.mediaUrl === 'string' && promoteData.urlMap?.[opts.mediaUrl]
+                ? promoteData.urlMap[opts.mediaUrl]
+                : opts.mediaUrl;
+
+        return {
+            mediaUrl: nextMediaUrl,
+            contentBlocks: Array.isArray(opts.contentBlocks) ? rewrittenBlocks : opts.contentBlocks,
+        };
+    } catch (err) {
+        console.error('[submissions.ts] Erro ao promover ativos CC no Aurtistic:', err);
+        return { mediaUrl: opts.mediaUrl, contentBlocks: opts.contentBlocks };
+    }
+}
 
 export interface AdminUpdate {
     status?: string;
@@ -1023,8 +1221,15 @@ export async function createSubmission(formData: z.infer<typeof SubmissionSchema
 
     const safeAuthors = !profile?.approved_at ? 'Membro em verificação' : insertData.authors;
 
+    const promotedPayload = await promoteCcAssetsBeforeSubmissionPersist({
+        mediaUrl: insertData.media_url,
+        contentBlocks: (formData as { content_blocks?: unknown }).content_blocks,
+        hubPostId: null,
+    });
+
     const insertPayload = {
         ...insertData,
+        media_url: promotedPayload.mediaUrl,
         authors: safeAuthors,
         tags: sanitizedTags,
         co_author_ids,
@@ -1156,6 +1361,12 @@ export async function updateSubmission(id: string, formData: any) {
 
     const event_date = event_year ? `${event_year}-01-01T12:00:00Z` : null;
 
+    const promotedPayload = await promoteCcAssetsBeforeSubmissionPersist({
+        mediaUrl: media_url,
+        contentBlocks: formData?.content_blocks,
+        hubPostId: id,
+    });
+
     const updatePayload = {
         title,
         authors,
@@ -1163,7 +1374,7 @@ export async function updateSubmission(id: string, formData: any) {
         institute: (institute && String(institute).trim()) ? String(institute).toLowerCase() : 'ifusp',
         description,
         media_type,
-        media_url,
+        media_url: promotedPayload.mediaUrl,
         event_date,
         is_historical,
         is_golden_standard,

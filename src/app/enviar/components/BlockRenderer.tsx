@@ -28,6 +28,8 @@ import ReferenceBlock from './blocks/ReferenceBlock';
 import WebGameBlock from './blocks/WebGameBlock';
 import WebPageBlock from './blocks/WebPageBlock';
 import LinkBlock from './blocks/LinkBlock';
+import GlossaryBlock from './blocks/GlossaryBlock';
+import { AurtisticFileViewer } from '@/components/reading/AurtisticFileViewer';
 
 import { usePendingUploadsStore } from '@/store/usePendingUploadsStore';
 import { validateBlockMedia } from '../utils/mediaValidation';
@@ -59,6 +61,9 @@ const getBlockTip = (type: string) => {
         case 'context_world_object': return "Explique como o mundo ao redor influencia, restringe ou molda as características deste objeto/teoria.";
         case 'context_object_world': return "Mostre como as descobertas sobre este objeto alteram o mundo, criam novas tecnologias ou mudam paradigmas.";
         case 'link': return "Este botão guiará o leitor para o próximo passo. Links do próprio HUB recebem destaque especial.";
+        case 'glossary': return "Defina termos científicos em linguagem simples para tornar o post acessível sem perder rigor.";
+        case 'web_game': return "Incorpore simulações ou jogos educativos e dê uma missão clara para o leitor testar.";
+        case 'file_viewer': return "Anexe documentos, tabelas ou pacotes (.docx, .zip, .tex, .csv, .md, .json, .txt) com prévia segura e download universal.";
         default: return "Explore as possibilidades deste bloco para enriquecer sua comunicação científica.";
     }
 };
@@ -102,7 +107,14 @@ export function BlockRenderer({ block, forcePreview = false, blockIndex }: Block
             case 'context_world_object':
             case 'context_object_world': return <ContextBlock block={block} isActive={isActive} />;
             case 'link': return <LinkBlock block={block} isActive={isActive} />;
-            case 'glossary': return null; // Deprecated as a standalone block, now a Modal tool
+            case 'glossary': return <GlossaryBlock block={block} isActive={isActive} />;
+            case 'file_viewer': return (
+                <AurtisticFileViewer
+                    content={block.content}
+                    editable={isActive}
+                    onUpdateCaption={(caption) => useSubmissionStore.getState().updateBlock(block.id, { caption })}
+                />
+            );
             default: return <div className="text-gray-400">Bloco não suportado: {block.type}</div>;
         }
     };

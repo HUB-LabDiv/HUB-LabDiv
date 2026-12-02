@@ -10,11 +10,10 @@
 import { LABDIV_IDV } from './labdiv';
 import { SHOW_DA_FISICA_IDV } from './show-da-fisica';
 import { HACKERSPACE_IDV } from './hackerspace';
-import { PROFIS_IDV } from './profis';
 import type { InitiativeIdvDefinition } from './types';
 
 export * from './types';
-export { LABDIV_IDV, SHOW_DA_FISICA_IDV, HACKERSPACE_IDV, PROFIS_IDV };
+export { LABDIV_IDV, SHOW_DA_FISICA_IDV, HACKERSPACE_IDV };
 
 export const HUB_DEFAULT_IDV: InitiativeIdvDefinition = {
   id: 'hub',
@@ -33,7 +32,6 @@ export const INITIATIVE_IDV_MAP: Record<InitiativeIdvDefinition['id'], Initiativ
   labdiv: LABDIV_IDV,
   'show-da-fisica': SHOW_DA_FISICA_IDV,
   hs: HACKERSPACE_IDV,
-  profis: PROFIS_IDV,
 };
 
 export function getInitiativeIdv(id?: string | null): InitiativeIdvDefinition {

@@ -66,8 +66,8 @@ export function InlineAddMenu({ insertAfterId, variant = 'all', large = false }:
             </button>
 
             {isOpen && (
-                <div className="absolute top-12 left-1/2 -translate-x-1/2 w-[90vw] sm:w-max max-w-[320px] sm:max-w-none z-[100] flex flex-col sm:flex-row gap-3 sm:gap-4 p-3 sm:p-4 rounded-2xl bg-gray-900/95 backdrop-blur-xl border border-gray-700 shadow-2xl max-h-[60vh] overflow-y-auto">
-                    
+                <div className="absolute top-12 left-1/2 -translate-x-1/2 w-[90vw] sm:w-max max-w-[340px] sm:max-w-none z-[100] flex flex-col gap-3 p-3 sm:p-4 rounded-2xl bg-gray-900/95 backdrop-blur-xl border border-gray-700 shadow-2xl max-h-[65vh] overflow-y-auto">
+                    <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                     {previewMode === 'arte' ? (
                         <div className="flex flex-col gap-1 sm:gap-2">
                             <span className="text-[10px] sm:text-xs font-bold text-brand-yellow uppercase tracking-wider mb-1">Mídia / Arte</span>
@@ -94,6 +94,7 @@ export function InlineAddMenu({ insertAfterId, variant = 'all', large = false }:
                                         {(variant === 'yellow' || variant === 'all') && <MenuBtn icon="view_in_ar" label="Modelo 3D" onClick={() => handleAdd('3d_object')} />}
                                         
                                         {(variant === 'blue' || variant === 'all') && <MenuBtn icon="mic" label="Áudio" onClick={() => handleAdd('audio')} />}
+                                        {(variant === 'blue' || variant === 'all') && <MenuBtn icon="sports_esports" label="Jogo Web" onClick={() => handleAdd('web_game')} />}
                                         {(variant === 'blue' || variant === 'all') && <MenuBtn icon="link" label="Link / Botão" onClick={() => handleAdd('link')} />}
                                         {(variant === 'blue' || variant === 'all') && <MenuBtn icon="language" label="Web Page" onClick={() => handleAdd('web_page')} />}
                                         {(variant === 'blue' || variant === 'all') && <MenuBtn icon="picture_as_pdf" label="PDF" onClick={() => handleAdd('pdf')} />}
@@ -117,11 +118,13 @@ export function InlineAddMenu({ insertAfterId, variant = 'all', large = false }:
                                         <MenuBtn icon="gavel" label="Contexto Político" onClick={() => handleAdd('context_political')} />
                                         <MenuBtn icon="public" label="Objeto-Mundo" onClick={() => handleAdd('context_object_world')} />
                                         <MenuBtn icon="travel_explore" label="Mundo-Objeto" onClick={() => handleAdd('context_world_object')} />
+                                        <MenuBtn icon="dictionary" label="Glossário" onClick={() => handleAdd('glossary')} />
                                     </div>
                                 </div>
                             )}
                         </>
                     )}
+                    </div>
                 </div>
             )}
         </div>

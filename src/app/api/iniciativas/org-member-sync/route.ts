@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { collectUserHubOrganizations } from '@/lib/aurtistic-base-url';
 
 async function getHubServiceSupabase() {
   const cookieStore = await cookies();
@@ -19,15 +20,6 @@ async function getHubServiceSupabase() {
       },
     }
   );
-}
-
-function normalizeOrgSlug(raw: string): string {
-  const s = raw.trim().toLowerCase().replace(/_/g, '-');
-  if (s === 'show-da-fisica' || s === 'showdefisica') return 'show-da-fisica';
-  if (s === 'hs' || s === 'hackerspace') return 'hs';
-  if (s === 'profis' || s === 'pro-fis') return 'profis';
-  if (s === 'labdiv') return 'labdiv';
-  return s;
 }
 
 export async function GET(request: Request) {
@@ -108,25 +100,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const orgsSet = new Set<string>();
-    if (profile.is_labdiv) {
-      orgsSet.add('labdiv');
-    }
-    if (Array.isArray(profile.member_initiatives)) {
-      profile.member_initiatives.forEach((init: string) => {
-        if (typeof init === 'string' && init.trim()) {
-          orgsSet.add(normalizeOrgSlug(init));
-        }
-      });
-    }
-
-    const isStaff = profile.role === 'admin' || profile.role === 'moderator';
-    if (isStaff) {
-      orgsSet.add('labdiv');
-      orgsSet.add('show-da-fisica');
-      orgsSet.add('hs');
-      orgsSet.add('profis');
-    }
+    const organizations = collectUserHubOrganizations(profile);
 
     return NextResponse.json({
       ok: true,
@@ -135,9 +109,9 @@ export async function GET(request: Request) {
       fullName: profile.full_name,
       username: profile.username,
       role: profile.role,
-      isLabdiv: Boolean(profile.is_labdiv || orgsSet.has('labdiv')),
+      isLabdiv: Boolean(profile.is_labdiv || organizations.includes('labdiv')),
       memberInitiatives: profile.member_initiatives || [],
-      organizations: Array.from(orgsSet),
+      organizations,
     });
   } catch (err: unknown) {
     return NextResponse.json(
@@ -178,9 +152,7 @@ export async function POST(request: Request) {
         ? 'show_da_fisica'
         : rawOrgSlug === 'hackerspace' || rawOrgSlug === 'hs'
           ? 'hs'
-          : rawOrgSlug === 'profis' || rawOrgSlug === 'pro-fis'
-            ? 'profis'
-            : rawOrgSlug;
+          : rawOrgSlug;
 
     const supabase = await getHubServiceSupabase();
 

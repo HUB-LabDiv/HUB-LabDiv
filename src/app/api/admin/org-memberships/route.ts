@@ -69,7 +69,6 @@ export async function GET(request: Request) {
         labdiv: process.env.LABDIV_INVITE_CODE || 'LABDIV-IFUSP-2026',
         'show-da-fisica': process.env.SHOW_INVITE_CODE || 'SHOW-FISICA-2026',
         hs: process.env.HS_INVITE_CODE || 'HACKERSPACE-IFUSP',
-        profis: process.env.PROFIS_INVITE_CODE || 'PROFIS-IFUSP-2026',
       },
     });
   } catch (err: unknown) {

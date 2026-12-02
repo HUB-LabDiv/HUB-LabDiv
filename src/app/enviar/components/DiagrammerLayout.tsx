@@ -22,6 +22,7 @@ import { getProfileWithPseudonyms } from '@/app/actions/profiles';
 import { createSubmission, updateSubmission, revertSubmissionToDraft, saveDraftForShare } from '@/app/actions/submissions';
 import { ShareDraftModal } from './ShareDraftModal';
 import toast from 'react-hot-toast';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMutation } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
@@ -39,6 +40,7 @@ import { SdocxHeroImage } from '@/components/reading/SdocxImageBlock';
 import { SdocxArticleRenderer } from '@/components/reading/SdocxArticleRenderer';
 import { findBlocksWithMediaErrors, validateBlockMedia, BlockMediaErrorInfo } from '../utils/mediaValidation';
 import { persistPendingUploadsToCloudinary } from '../utils/mediaPersistence';
+import { getEnviarPedagogicalSuggestions, type StudioHubChannel } from '@/lib/studio-pedagogical-suggestions';
 
 interface DiagrammerLayoutProps {
     editId?: string | null;
@@ -56,6 +58,15 @@ export function DiagrammerLayout({ editId }: DiagrammerLayoutProps) {
     const pendingFiles = usePendingUploadsStore((state) => state.pendingFiles);
     const isLabDiv = category === 'Lab-Div';
     const [selectedPreviewId, setSelectedPreviewId] = React.useState<string>(previewMode === 'arte' ? 'arte' : 'fluxo');
+    const [pedagogicalDrawerOpen, setPedagogicalDrawerOpen] = React.useState(false);
+
+    const activeHubChannel: StudioHubChannel =
+        previewMode === 'arte' ? 'arte' : 'fluxo';
+
+    const pedagogicalSuggestions = React.useMemo(
+        () => getEnviarPedagogicalSuggestions(blocks, activeHubChannel),
+        [blocks, activeHubChannel]
+    );
 
     // Validação de mídias e detecção de erros em tempo real
     const fluxoErrors = React.useMemo(() => {
@@ -771,11 +782,11 @@ export function DiagrammerLayout({ editId }: DiagrammerLayoutProps) {
     const bottomBlocks = blocks.filter(b => b.id !== objectBlock?.id);
 
     return (
-        <div className="flex w-full min-h-[70vh] px-4 py-8 lg:px-8 max-w-[1920px] mx-auto justify-center relative">
+        <div className="flex w-full min-h-[70vh] px-4 pt-1 pb-6 lg:px-8 max-w-[1920px] mx-auto justify-center relative">
 
             {/* Coluna Esquerda: Mídia (Fixo) */}
             {previewMode === 'fluxo' && (
-                <aside className="hidden xl:flex fixed left-8 top-32 w-64 flex-col z-10">
+                <aside className="hidden xl:flex fixed left-8 top-24 w-64 flex-col z-10">
                     <div className="bg-[#1E1E1E]/80 backdrop-blur-md border border-brand-blue/30 rounded-2xl p-4 flex flex-col gap-4 shadow-[0_0_30px_rgba(15,71,128,0.3)]">
                         <h3 className="text-white font-bold text-sm tracking-wider uppercase mb-2">Mídia / Conteúdo</h3>
                         <div className="grid grid-cols-1 gap-2">
@@ -785,9 +796,11 @@ export function DiagrammerLayout({ editId }: DiagrammerLayoutProps) {
                             <ToolboxButton icon="view_in_ar" label="Modelo 3D" onClick={() => addBlock('3d_object')} colorClass="hover:bg-brand-yellow/20 hover:text-brand-yellow hover:border-brand-yellow/30 text-gray-300" />
                             <ToolboxButton icon="mic" label="Áudio" onClick={() => addBlock('audio')} colorClass="hover:bg-brand-red/20 hover:text-brand-red hover:border-brand-red/30 text-gray-300" />
                             <ToolboxButton icon="smart_display" label="Vídeo" onClick={() => addBlock('video')} colorClass="hover:bg-brand-blue/20 hover:text-brand-blue hover:border-brand-blue/30 text-gray-300" />
+                            <ToolboxButton icon="sports_esports" label="Jogo Web" onClick={() => addBlock('web_game')} colorClass="hover:bg-brand-red/20 hover:text-brand-red hover:border-brand-red/30 text-gray-300" />
                             <ToolboxButton icon="language" label="Web Page" onClick={() => addBlock('web_page')} colorClass="hover:bg-brand-yellow/20 hover:text-brand-yellow hover:border-brand-yellow/30 text-gray-300" />
                             <ToolboxButton icon="picture_as_pdf" label="PDF" onClick={() => addBlock('pdf')} colorClass="hover:bg-brand-red/20 hover:text-brand-red hover:border-brand-red/30 text-gray-300" />
                             <ToolboxButton icon="folder_zip" label="Pasta do Drive" onClick={() => addBlock('drive')} colorClass="hover:bg-brand-blue/20 hover:text-brand-blue hover:border-brand-blue/30 text-gray-300" />
+                            <ToolboxButton icon="link" label="Botões / Links" onClick={() => addBlock('link')} colorClass="hover:bg-brand-yellow/20 hover:text-brand-yellow hover:border-brand-yellow/30 text-gray-300" />
                             <ToolboxButton icon="format_quote" label="Referências" onClick={() => addBlock('reference')} colorClass="hover:bg-brand-yellow/20 hover:text-brand-yellow hover:border-brand-yellow/30 text-gray-300" />
                             <ToolboxButton icon="shield_person" label="Comentários Autoria" onClick={() => addBlock('notes')} colorClass="hover:bg-brand-red/20 hover:text-brand-red hover:border-brand-red/30 text-gray-300" />
                         </div>
@@ -797,20 +810,33 @@ export function DiagrammerLayout({ editId }: DiagrammerLayoutProps) {
 
             {/* Coluna Central: Canvas & Preview */}
             <main
-                className={`w-full transition-all duration-500 mt-0 flex flex-col gap-8`}
+                className={`w-full transition-all duration-500 mt-0 flex flex-col gap-3`}
                 onClick={handleCanvasClick}
             >
-                {/* Título Global da Ferramenta */}
-                <div className="flex flex-col items-center justify-center text-center gap-4 animate-fade-in-up mt-8 max-w-4xl mx-auto w-full px-4">
-                    <h2 className="text-3xl font-black text-white uppercase tracking-tight">Plataforma de Lançamento</h2>
-                    <p className="text-sm text-gray-400">Aqui você pode diagramar seu post.</p>
+                {/* Cabeçalho Compacto da Plataforma de Lançamento + Botão Criar/Studio */}
+                <div className="flex flex-wrap items-center justify-between gap-2 max-w-4xl mx-auto w-full px-4 pt-1">
+                    <div className="flex items-baseline gap-2.5 min-w-0">
+                        <h2 className="text-lg sm:text-xl font-black text-white uppercase tracking-tight truncate">
+                            Plataforma de Lançamento
+                        </h2>
+                        <span className="hidden sm:inline text-xs text-gray-400">
+                            Diagramação de post
+                        </span>
+                    </div>
+                    <Link
+                        href="/studio?returnTo=%2Fenviar"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFCC00] hover:bg-[#FFD633] text-slate-950 text-xs font-black transition-all shadow-sm active:scale-95 shrink-0"
+                    >
+                        <span className="material-symbols-outlined text-[16px]">brush</span>
+                        <span>Criar / Studio</span>
+                    </Link>
                 </div>
 
                 <div 
                     className="w-full flex justify-center sticky z-40 px-4"
-                    style={{ top: 'calc(6rem + env(safe-area-inset-top, 0px))' }}
+                    style={{ top: 'calc(5rem + env(safe-area-inset-top, 0px))' }}
                 >
-                    <div className="bg-background-dark/80 backdrop-blur-md p-2 rounded-2xl border border-white/5 flex items-center justify-center gap-2 shadow-lg w-fit mx-auto">
+                    <div className="bg-background-dark/80 backdrop-blur-md p-1.5 rounded-2xl border border-white/5 flex items-center justify-center gap-2 shadow-lg w-fit mx-auto">
                         <button
                             onClick={() => setPreviewMode('fluxo')}
                             className={`px-6 py-2 rounded-lg text-xs font-bold uppercase transition-all flex items-center gap-1.5 ${previewMode === 'fluxo' ? 'bg-brand-blue text-white shadow-md' : 'text-gray-500 hover:text-gray-300'}`}
@@ -1516,6 +1542,56 @@ export function DiagrammerLayout({ editId }: DiagrammerLayoutProps) {
                     </div>
                 </div>
 
+                {/* Gaveta "Sugestões pedagógicas" espelhada do HUB Studio 2.0 (V3-Q5) */}
+                {previewMode !== 'preview' && pedagogicalSuggestions.length > 0 && (
+                    <div className="w-full max-w-3xl mx-auto mt-10 bg-white/80 dark:bg-background-dark/40 backdrop-blur-md p-4 rounded-2xl border border-brand-yellow/30 shadow-lg space-y-3">
+                        <button
+                            type="button"
+                            onClick={() => setPedagogicalDrawerOpen((prev) => !prev)}
+                            className="w-full flex items-center justify-between text-left"
+                        >
+                            <div className="flex items-center gap-2">
+                                <span className="material-symbols-outlined text-brand-yellow text-[20px]">tips_and_updates</span>
+                                <span className="text-xs font-bukra font-bold uppercase tracking-wider text-gray-900 dark:text-white">
+                                    Sugestões pedagógicas ({pedagogicalSuggestions.length})
+                                </span>
+                            </div>
+                            <span className="material-symbols-outlined text-gray-400">
+                                {pedagogicalDrawerOpen ? 'expand_less' : 'expand_more'}
+                            </span>
+                        </button>
+                        {pedagogicalDrawerOpen && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-white/10">
+                                {pedagogicalSuggestions.map((sug) => (
+                                    <div
+                                        key={sug.blockType}
+                                        className="p-3 rounded-xl bg-black/20 border border-white/10 flex items-start justify-between gap-2"
+                                    >
+                                        <div className="space-y-1 min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="material-symbols-outlined text-[16px] text-brand-yellow">{sug.icon}</span>
+                                                <span className="text-xs font-bold text-white">{sug.title}</span>
+                                            </div>
+                                            <p className="text-[11px] text-gray-300 leading-snug">{sug.promptQuestion}</p>
+                                            <p className="text-[10px] text-gray-400 leading-snug">{sug.whyItMatters}</p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                addBlock(sug.blockType, sug.defaultContent);
+                                                toast.success(`Bloco "${sug.title}" adicionado!`);
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-brand-yellow/20 hover:bg-brand-yellow/30 text-brand-yellow text-[11px] font-bold shrink-0"
+                                        >
+                                            + Adicionar
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+
                 {/* Seção de Aceites e Lançamento (Fim da Página) */}
                 <div className="flex flex-col gap-4 items-center w-full max-w-3xl mx-auto mt-24 mb-16">
                     <div className="flex flex-col gap-4 bg-white/80 dark:bg-background-dark/40 backdrop-blur-md p-6 rounded-2xl border border-brand-blue/30 shadow-2xl w-full">
@@ -1695,6 +1771,9 @@ export function DiagrammerLayout({ editId }: DiagrammerLayoutProps) {
                             <ToolboxButton icon="history_edu" label="Contexto Histórico" onClick={() => addBlock('context_history')} colorClass="hover:bg-brand-yellow/20 hover:text-brand-yellow hover:border-brand-yellow/30 text-gray-700 dark:text-gray-300" />
                             <ToolboxButton icon="groups" label="Contexto Social" onClick={() => addBlock('context_social')} colorClass="hover:bg-brand-blue/20 hover:text-brand-blue hover:border-brand-blue/30 text-gray-700 dark:text-gray-300" />
                             <ToolboxButton icon="gavel" label="Contexto Político" onClick={() => addBlock('context_political')} colorClass="hover:bg-brand-red/20 hover:text-brand-red hover:border-brand-red/30 text-gray-700 dark:text-gray-300" />
+                            <ToolboxButton icon="public" label="Objeto-Mundo" onClick={() => addBlock('context_object_world')} colorClass="hover:bg-brand-blue/20 hover:text-brand-blue hover:border-brand-blue/30 text-gray-700 dark:text-gray-300" />
+                            <ToolboxButton icon="travel_explore" label="Mundo-Objeto" onClick={() => addBlock('context_world_object')} colorClass="hover:bg-brand-yellow/20 hover:text-brand-yellow hover:border-brand-yellow/30 text-gray-700 dark:text-gray-300" />
+                            <ToolboxButton icon="dictionary" label="Glossário" onClick={() => addBlock('glossary')} colorClass="hover:bg-brand-red/20 hover:text-brand-red hover:border-brand-red/30 text-gray-700 dark:text-gray-300" />
                         </div>
                     </div>
                 </aside>

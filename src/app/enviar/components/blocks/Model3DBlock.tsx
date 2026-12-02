@@ -11,21 +11,77 @@
  * ou ADEQUAÇÃO A UM DETERMINADO FIM.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Block } from '@/app/enviar/schema';
 import { useSubmissionStore } from '@/store/useSubmissionStore';
-import { CloudinaryUploader } from './CloudinaryUploader';
 import { usePendingUploadsStore } from '@/store/usePendingUploadsStore';
 import { BlockAccessibilityFields } from './BlockAccessibilityFields';
+import { BlockSourcePicker, type BlockSourceSelection } from '../BlockSourcePicker';
 
 export default function Model3DBlock({ block, isActive }: { block: Block; isActive: boolean }) {
     const { updateBlock } = useSubmissionStore();
     const pendingFiles = usePendingUploadsStore((state) => state.pendingFiles);
+    const [showReplacePicker, setShowReplacePicker] = useState(false);
+
     const modelUrl = block.content.url || '';
     const caption = block.content.caption || '';
     const altText = block.content.altText || '';
+    const isVaultAsset = block.content.origin === 'aurtistic_vault' || Boolean(block.content.ccAssetId);
 
     const isOrphaned = modelUrl.startsWith('blob:') && !pendingFiles[modelUrl];
+    const isDriveFolder = modelUrl.includes('drive.google') && modelUrl.includes('/folders/');
+    const isDriveEmbed = modelUrl.includes('drive.google.com/file/d/') || modelUrl.includes('docs.google.com/');
+
+    const handleSourceSelect = (selection: BlockSourceSelection) => {
+        if (selection.origin === 'local' && selection.assets[0]) {
+            const asset = selection.assets[0];
+            updateBlock(block.id, {
+                url: asset.url,
+                fileName: asset.fileName,
+                mimeType: asset.mimeType,
+                sizeBytes: asset.sizeBytes,
+                storageKind: 'local',
+                origin: 'local',
+                ccAssetId: undefined,
+                status: undefined,
+                previewUrl: undefined,
+            });
+        } else if (selection.origin === 'aurtistic_vault' && selection.assets[0]) {
+            const asset = selection.assets[0];
+            updateBlock(block.id, {
+                url: asset.previewUrl || asset.url,
+                previewUrl: asset.previewUrl,
+                fileName: asset.fileName,
+                mimeType: asset.mimeType,
+                sizeBytes: asset.sizeBytes,
+                ccAssetId: asset.ccAssetId,
+                storageKind: asset.storageKind,
+                status: asset.status,
+                origin: 'aurtistic_vault',
+            });
+        } else if (selection.origin === 'drive') {
+            updateBlock(block.id, {
+                url: selection.asset.url,
+                storageKind: 'drive',
+                origin: 'drive',
+                ccAssetId: undefined,
+                status: undefined,
+                previewUrl: undefined,
+            });
+        }
+        setShowReplacePicker(false);
+    };
+
+    const handleClear = () => {
+        updateBlock(block.id, {
+            url: '',
+            ccAssetId: undefined,
+            status: undefined,
+            previewUrl: undefined,
+            storageKind: undefined,
+            origin: undefined,
+        });
+    };
 
     return (
         <div className="flex flex-col gap-4 w-full">
@@ -33,14 +89,14 @@ export default function Model3DBlock({ block, isActive }: { block: Block; isActi
                 <div className="w-full min-h-[16rem] border-2 border-dashed border-brand-yellow/30 rounded-xl flex flex-col items-center justify-center text-gray-300 transition-colors bg-brand-yellow/5 p-6">
                     <span className="material-symbols-outlined text-4xl mb-2 text-brand-yellow">view_in_ar</span>
                     <span className="text-sm font-medium mb-4">Adicione um Modelo 3D (.glb, .gltf ou Link)</span>
-                    
-                    <CloudinaryUploader 
-                        accept=".glb,.gltf"
+
+                    <BlockSourcePicker
+                        acceptedKinds={['3d_object']}
+                        resourceType="raw"
                         label="Upload de Modelo 3D"
-                        icon="upload_file"
-                        onUploadSuccess={(url) => updateBlock(block.id, { url })}
+                        onSelect={handleSourceSelect}
                     />
-                    
+
                     <div className="flex items-center gap-4 w-3/4 mt-4 opacity-50">
                         <div className="flex-1 h-px bg-brand-yellow/50"></div>
                         <span className="text-xs uppercase tracking-widest font-bold">OU</span>
@@ -49,7 +105,7 @@ export default function Model3DBlock({ block, isActive }: { block: Block; isActi
 
                     <input 
                         type="url" 
-                        placeholder="Cole o link do Sketchfab, ou link de pasta do Drive (se arquivo > 10MB)..."
+                        placeholder="Cole o link do Sketchfab ou URL direta (.glb/.gltf)..."
                         className="mt-4 px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg outline-none focus:border-brand-yellow text-white text-sm w-3/4 text-center transition-colors hover:border-brand-yellow/50 font-sans"
                         value={modelUrl}
                         onChange={(e) => updateBlock(block.id, { url: e.target.value })}
@@ -69,16 +125,20 @@ export default function Model3DBlock({ block, isActive }: { block: Block; isActi
                                 </div>
                             </div>
                             <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                                <div className="scale-90 origin-right">
-                                    <CloudinaryUploader 
-                                        accept=".glb,.gltf"
-                                        label="Reenviar 3D"
-                                        icon="sync"
-                                        onUploadSuccess={(url) => updateBlock(block.id, { url })}
-                                    />
-                                </div>
                                 <button
-                                    onClick={() => updateBlock(block.id, { url: '' })}
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setShowReplacePicker(true);
+                                    }}
+                                    className="px-3 py-1.5 bg-brand-blue hover:bg-brand-blue/85 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1"
+                                >
+                                    <span className="material-symbols-outlined text-[15px]">sync</span>
+                                    Reenviar 3D
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleClear}
                                     className="px-2.5 py-1.5 bg-brand-red/20 hover:bg-brand-red text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1"
                                     title="Remover Modelo 3D"
                                 >
@@ -88,12 +148,38 @@ export default function Model3DBlock({ block, isActive }: { block: Block; isActi
                         </div>
                     )}
 
+                    {isVaultAsset && (
+                        <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-200">
+                            <span className="flex items-center gap-1.5 font-semibold">
+                                <span className="material-symbols-outlined text-[14px]">cloud_done</span>
+                                Servidor Aurtistic {block.content.fileName ? `• ${block.content.fileName}` : ''}
+                            </span>
+                            <span className="uppercase tracking-wider text-[10px] font-bold">
+                                {block.content.status === 'published_cc' ? 'CC BY 4.0' : 'Staging CC'}
+                            </span>
+                        </div>
+                    )}
+
                     <div className={`relative group rounded-xl overflow-hidden bg-gray-900 border ${isOrphaned ? 'border-brand-red ring-2 ring-brand-red/30' : 'border-brand-yellow/30'} p-2 flex flex-col items-center justify-center min-h-[400px]`}>
                         <div className="absolute top-4 right-4 flex gap-2 z-10 opacity-0 group-hover:opacity-100 transition-opacity">
+                            {isActive && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setShowReplacePicker((v) => !v);
+                                    }}
+                                    className="p-2 bg-brand-blue/90 hover:bg-brand-blue text-white rounded-lg transition-colors backdrop-blur-sm"
+                                    title="Substituir Modelo 3D"
+                                >
+                                    <span className="material-symbols-outlined text-sm">refresh</span>
+                                </button>
+                            )}
                             <button
+                                type="button"
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    updateBlock(block.id, { url: '' });
+                                    handleClear();
                                 }}
                                 className="p-2 bg-gray-900/80 hover:bg-brand-red text-white rounded-lg transition-colors backdrop-blur-sm"
                                 title="Remover Modelo 3D"
@@ -102,12 +188,18 @@ export default function Model3DBlock({ block, isActive }: { block: Block; isActi
                             </button>
                         </div>
 
-                        {modelUrl.includes('drive.google') ? (
+                        {isDriveFolder ? (
                             <div className="w-full h-[400px] flex flex-col items-center justify-center text-gray-400 bg-gray-800/30 rounded-lg">
                                 <span className="material-symbols-outlined text-4xl mb-2 text-brand-yellow">folder_zip</span>
                                 <span className="text-sm font-bold uppercase tracking-widest text-gray-200 mb-2">Pasta do Google Drive</span>
-                                <a href={modelUrl} target="_blank" rel="noopener noreferrer" className="text-xs hover:text-white transition-colors underline decoration-brand-yellow underline-offset-4">Acessar Materiais (Upload &gt; 10MB)</a>
+                                <a href={modelUrl} target="_blank" rel="noopener noreferrer" className="text-xs hover:text-white transition-colors underline decoration-brand-yellow underline-offset-4">Acessar Materiais</a>
                             </div>
+                        ) : isDriveEmbed ? (
+                            <iframe
+                                src={modelUrl}
+                                title={caption || altText || 'Modelo 3D no Google Drive'}
+                                className="w-full h-[400px] border-0 rounded-lg"
+                            />
                         ) : modelUrl.includes('sketchfab.com') ? (
                             <iframe 
                                 title={caption || altText || "Sketchfab 3D Model"}
@@ -118,7 +210,7 @@ export default function Model3DBlock({ block, isActive }: { block: Block; isActi
                             />
                         ) : (
                             <div className="w-full h-[400px] flex items-center justify-center bg-background-dark/20 rounded-lg border border-gray-800">
-                                {/* @ts-ignore */}
+                                {/* @ts-expect-error model-viewer custom element */}
                                 <model-viewer 
                                     src={modelUrl} 
                                     alt={altText || caption || 'Modelo 3D Interativo'}
@@ -128,11 +220,23 @@ export default function Model3DBlock({ block, isActive }: { block: Block; isActi
                                     ar="true"
                                     style={{ width: '100%', height: '100%' }}
                                 >
-                                {/* @ts-ignore */}
+                                {/* @ts-expect-error model-viewer custom element */}
                                 </model-viewer>
                             </div>
                         )}
                     </div>
+
+                    {showReplacePicker && (
+                        <div className="p-4 rounded-xl bg-gray-900/90 border border-gray-700">
+                            <BlockSourcePicker
+                                compact
+                                acceptedKinds={['3d_object']}
+                                resourceType="raw"
+                                label="Substituir Modelo 3D"
+                                onSelect={handleSourceSelect}
+                            />
+                        </div>
+                    )}
 
                     {/* Exibição da legenda se não estiver ativo */}
                     {caption && !isActive && (

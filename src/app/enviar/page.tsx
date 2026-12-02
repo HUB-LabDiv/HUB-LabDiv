@@ -28,20 +28,22 @@ import Link from 'next/link';
 
 import { useAuth } from '@/providers/AuthProvider';
 import { supabase } from '@/lib/supabase';
+import { getDraftSubmission } from '@/app/actions/submissions';
 import toast from 'react-hot-toast';
 
 function SubmitPageContent() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const { user, loading: authLoading } = useAuth();
-    const { currentStep, reset, previewMode, setPreviewMode, setCategory, setTitle, setAuthors, setDescription, setBlocks } = useSubmissionStore();
+    const { currentStep, reset, previewMode, setPreviewMode, setCategory, setTitle, setAuthors, setDescription, setBlocks, setLanguageRegister, setDocsLink, setDriveLink, setActiveDraftId } = useSubmissionStore();
     const clearPendingFiles = usePendingUploadsStore((state) => state.clearPendingFiles);
     const { isReportModalOpen, setReportModalOpen } = useNavigationStore();
     const [isInitializing, setIsInitializing] = useState(true);
     const loadedEditIdRef = useRef<string | null>(null);
+    const editParam = searchParams.get('edit') || searchParams.get('editId');
 
     useEffect(() => {
-        const editId = searchParams.get('editId');
+        const editId = editParam;
         if (!editId) {
             loadedEditIdRef.current = null;
             return;
@@ -56,23 +58,55 @@ function SubmitPageContent() {
             clearPendingFiles();
 
             try {
+                let loadedData: {
+                    title?: string;
+                    authors?: string;
+                    description?: string;
+                    category?: string;
+                    language_register?: string;
+                    docs_link?: string;
+                    drive_link?: string;
+                    media_type?: string;
+                    media_url?: string;
+                } | null = null;
                 const { data, error } = await supabase
                     .from('submissions')
                     .select('*')
                     .eq('id', editId)
-                    .single();
-                    
+                    .maybeSingle();
+
                 if (data && !error) {
+                    loadedData = data;
+                } else {
+                    const draftRes = await getDraftSubmission(editId);
+                    if (draftRes?.success && draftRes.data) {
+                        loadedData = draftRes.data;
+                    }
+                }
+
+                if (loadedData) {
                     loadedEditIdRef.current = editId;
-                    setTitle(data.title);
-                    setAuthors(data.authors);
-                    setDescription(data.description);
-                    setCategory(data.category);
-                    
+                    setActiveDraftId(editId);
+                    setTitle(loadedData.title || '');
+                    setAuthors(loadedData.authors || '');
+                    setDescription(loadedData.description || '');
+                    setCategory(loadedData.category || '');
+                    if (loadedData.language_register) {
+                        setLanguageRegister(loadedData.language_register);
+                    }
+                    if (loadedData.docs_link) setDocsLink(loadedData.docs_link);
+                    if (loadedData.drive_link) setDriveLink(loadedData.drive_link);
+
+                    if (loadedData.category === 'Arte') {
+                        setPreviewMode('arte');
+                    } else {
+                        setPreviewMode('fluxo');
+                    }
+
                     // Populate diagrammer blocks if sdocx
-                    if (data.media_type === 'sdocx' && data.media_url) {
+                    if (loadedData.media_type === 'sdocx' && loadedData.media_url) {
                         try {
-                            const blocks = JSON.parse(data.media_url);
+                            const blocks = JSON.parse(loadedData.media_url);
                             if (Array.isArray(blocks)) {
                                 setBlocks(blocks);
                             }
@@ -80,7 +114,7 @@ function SubmitPageContent() {
                             console.error('Error parsing blocks', e);
                         }
                     }
-                    
+
                     toast.success('Projeto carregado para edição!');
                 }
             } catch (e) {
@@ -91,7 +125,7 @@ function SubmitPageContent() {
         if (user && !authLoading) {
             loadEditPost();
         }
-    }, [searchParams, user?.id, authLoading, setTitle, setAuthors, setDescription, setCategory, setBlocks, clearPendingFiles]);
+    }, [editParam, user?.id, authLoading, setTitle, setAuthors, setDescription, setCategory, setBlocks, setLanguageRegister, setDocsLink, setDriveLink, setPreviewMode, setActiveDraftId, clearPendingFiles]);
 
     useEffect(() => {
         const timeout = setTimeout(() => {
@@ -126,11 +160,11 @@ function SubmitPageContent() {
 
     return (
         <MainLayoutWrapper focusMode={true}>
-            <div className="relative min-h-screen font-sans text-gray-900 dark:text-gray-100 overflow-x-clip">
+            <div className="relative font-sans text-gray-900 dark:text-gray-100 overflow-x-clip">
                 {/* Background Decorative Elements */}
                 <div className="fixed inset-0 bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#1f2937_1px,transparent_1px)] [background-size:32px_32px] opacity-30 -z-20"></div>
 
-                <main className="relative pt-8 pb-24 z-10">
+                <main className="relative pt-0 pb-16 z-10">
                     <div className="max-w-[1400px] mx-auto px-4">
                         {/* Removido o Wizard antigo e incluído o Diagramador */}
                         <AnimatePresence mode="wait" initial={false}>
@@ -141,7 +175,7 @@ function SubmitPageContent() {
                                 exit={{ opacity: 0, y: -20 }}
                                 transition={{ duration: 0.4 }}
                             >
-                                <DiagrammerLayout editId={searchParams.get('editId')} />
+                                <DiagrammerLayout editId={editParam} />
                             </motion.div>
                         </AnimatePresence>
                     </div>
