@@ -3,10 +3,14 @@
 
 import React, { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } from 'react';
 import { useStudio } from './StudioContext';
-import { type StudioDrawingLayer, type StudioLayer, type StudioSlide, type StudioTextLayer } from './types';
+import { type StudioDrawingLayer, type StudioImageLayer, type StudioLayer, type StudioShapeLayer, type StudioSlide, type StudioTextLayer } from './types';
 import { renderSlideToCanvas } from '../lib/canvas-renderer';
 import { useOrganizationBrand } from './OrganizationBrandProvider';
+import { getOrgQuickSwatches } from '../lib/org-brand-tokens';
+import { StudioVaultBrowserModal, type VaultBrowserSelectedItem } from './StudioVaultBrowserModal';
 import {
+  computeCroppedBoxFromFullBox,
+  computeFullImageBoxFromCrop,
   computeRotatedResize,
   computeSmartSpacing,
   getRotatedLayerAabb,
@@ -21,6 +25,7 @@ import {
   isLayerEffectivelyVisible as checkLayerVisible,
 } from '../lib/folder-utils';
 import { StudioInlineTextEditor } from './StudioInlineTextEditor';
+import { SlideThumbnail } from './StudioCarouselStrip';
 import { drawSingleBrushStroke } from '../lib/drawing-renderer';
 import { CANONICAL_RDP_EPSILON, simplifyStrokePoints } from '../lib/stroke-simplify';
 
@@ -47,7 +52,11 @@ interface ActivePointerInfo {
   clientY: number;
 }
 
-export function StudioCanvasStage() {
+export function StudioCanvasStage({
+  stageBounds,
+}: {
+  stageBounds?: { top: number; right: number; bottom: number; left: number };
+} = {}) {
   const {
     slides,
     activeSlide,
@@ -67,8 +76,13 @@ export function StudioCanvasStage() {
     bringLayerForward,
     sendLayerBackward,
     centerLayerOnStage,
+    moveLayerToSlide,
     toggleLayerLock,
     resetLayerTransform,
+    enterCropMode,
+    applyCrop,
+    cancelCrop,
+    resetCrop,
     activeOverlay,
     goldenSpiralQuadrant,
     showCompositionTips,
@@ -79,10 +93,21 @@ export function StudioCanvasStage() {
     viewportPan,
     setViewportPan,
     commitHistorySnapshot,
+    beginGestureSnapshot,
+    commitGestureSnapshot,
     activeSliderId,
     updateSlide,
     editingTextLayerId,
     setEditingTextLayerId,
+    groupSelectedLayers,
+    ungroupSelectedLayers,
+    fitImageIntoShape,
+    fitTextIntoShape,
+    unfitFromShape,
+    mergeSelectedLayers,
+    orgSlug,
+    organizationId,
+    scope,
     isBrushMode,
     activeBrush,
     brushColor,
@@ -95,11 +120,39 @@ export function StudioCanvasStage() {
     setCompareSplitX,
     isEyedropperActive,
     applyPickedEyedropperColor,
+    resetViewport,
+    setActiveSlideId,
+    addSlide,
+    duplicateSlide,
+    removeSlide,
+    reorderSlides,
   } = useStudio();
   const { tokens } = useOrganizationBrand();
 
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const [slideMenuOpen, setSlideMenuOpen] = useState(false);
+  const [dragSlideIdx, setDragSlideIdx] = useState<number | null>(null);
+  const slideMenuRef = useRef<HTMLDivElement | null>(null);
+  const backdropPointerRef = useRef<{ pointerId: number; startX: number; startY: number } | null>(null);
   const [eyedropperPreview, setEyedropperPreview] = useState<{ x: number; y: number; hex: string } | null>(null);
+
+  useEffect(() => {
+    if (!slideMenuOpen) return;
+    const onOutside = (e: PointerEvent) => {
+      if (slideMenuRef.current && !slideMenuRef.current.contains(e.target as Node)) {
+        setSlideMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSlideMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onOutside);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [slideMenuOpen]);
 
   useEffect(() => {
     if (!isEyedropperActive) setEyedropperPreview(null);
@@ -136,8 +189,10 @@ export function StudioCanvasStage() {
       const style = window.getComputedStyle(outer);
       const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
       const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-      const availW = Math.max(120, outer.clientWidth - padX);
-      const availH = Math.max(120, outer.clientHeight - padY - (showCompositionTips ? 40 : 0));
+      const extraTop = 44; // espaço para pílula 1 / N acima do canvas
+      const extraSide = stageBounds ? Math.min(48, Math.round((stageBounds.left + stageBounds.right) * 0.04)) : 0;
+      const availW = Math.max(120, outer.clientWidth - padX - extraSide);
+      const availH = Math.max(120, outer.clientHeight - padY - extraTop - (showCompositionTips ? 40 : 0));
       const targetRatio = dims.width / dims.height;
 
       let fitW = availW;
@@ -156,7 +211,7 @@ export function StudioCanvasStage() {
     const ro = new ResizeObserver(computeFit);
     ro.observe(outer);
     return () => ro.disconnect();
-  }, [dims.width, dims.height, showCompositionTips]);
+  }, [dims.width, dims.height, showCompositionTips, stageBounds]);
 
   // Estados de manipulação
   const [isDraggingBody, setIsDraggingBody] = useState(false);
@@ -164,6 +219,15 @@ export function StudioCanvasStage() {
   const [resizingHandle, setResizingHandle] = useState<ResizeHandleType | null>(null);
   const [groupScalingCorner, setGroupScalingCorner] = useState<'nw' | 'ne' | 'se' | 'sw' | null>(null);
   const [isRotating, setIsRotating] = useState(false);
+  const [cropDragHandle, setCropDragHandle] = useState<ResizeHandleType | null>(null);
+  const cropDragStartRef = useRef<{
+    startX: number;
+    startY: number;
+    fullBox: { x: number; y: number; width: number; height: number };
+    origCrop: { x: number; y: number; width: number; height: number };
+    rotation: number;
+    aspect: 'free' | '1:1' | '4:5' | '16:9';
+  } | null>(null);
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const [snapGuides, setSnapGuides] = useState<{ x?: number; y?: number }>({});
   const [spacingGuides, setSpacingGuides] = useState<SmartSpacingGuide[]>([]);
@@ -193,11 +257,20 @@ export function StudioCanvasStage() {
     targetKind: 'layer',
   });
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const moveTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const moveSubmenuRef = useRef<HTMLDivElement | null>(null);
+  const moveSubmenuCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [clampedMenuPos, setClampedMenuPos] = useState<{ left: number; top: number }>({ left: 10, top: 10 });
+  const [isMoveSubmenuOpen, setIsMoveSubmenuOpen] = useState(false);
+  const [submenuPos, setSubmenuPos] = useState<{ left: number; top: number }>({ left: 10, top: 10 });
+  const [moveToast, setMoveToast] = useState<string | null>(null);
+  const moveToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [stripIdvTagsOnSolidColor, setStripIdvTagsOnSolidColor] = useState(true);
   const [contextColorNotice, setContextColorNotice] = useState<string | null>(null);
   const colorUndoBaseRef = useRef<StudioSlide[] | null>(null);
   const textOverflowCacheRef = useRef<Map<string, number>>(new Map());
+  const [vaultTargetShapeId, setVaultTargetShapeId] = useState<string | null>(null);
+  const [frameAdjustShapeId, setFrameAdjustShapeId] = useState<string | null>(null);
 
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const pointerStartPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
@@ -362,21 +435,69 @@ export function StudioCanvasStage() {
     [activeSlide.id, commitHistorySnapshot, slides, stripIdvTagsOnSolidColor, updateLayer, updateSlide]
   );
 
+  const clearMoveSubmenuTimer = useCallback(() => {
+    if (moveSubmenuCloseTimerRef.current) {
+      clearTimeout(moveSubmenuCloseTimerRef.current);
+      moveSubmenuCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const openMoveSubmenu = useCallback(() => {
+    clearMoveSubmenuTimer();
+    setIsMoveSubmenuOpen(true);
+  }, [clearMoveSubmenuTimer]);
+
+  const scheduleCloseMoveSubmenu = useCallback(() => {
+    clearMoveSubmenuTimer();
+    moveSubmenuCloseTimerRef.current = setTimeout(() => {
+      setIsMoveSubmenuOpen(false);
+    }, 160);
+  }, [clearMoveSubmenuTimer]);
+
+  const handleMoveToSlide = useCallback(
+    (layerId: string, targetSlideId: string | 'new') => {
+      const result = moveLayerToSlide(layerId, targetSlideId);
+      clearMoveSubmenuTimer();
+      setIsMoveSubmenuOpen(false);
+      setContextMenu((p) => ({ ...p, isOpen: false }));
+      if (!result) return;
+      const destLabel = result.targetTitle.startsWith('Tela ') ? `a ${result.targetTitle}` : result.targetTitle;
+      setMoveToast(`${result.layerName} movido para ${destLabel}`);
+      if (moveToastTimerRef.current) clearTimeout(moveToastTimerRef.current);
+      moveToastTimerRef.current = setTimeout(() => setMoveToast(null), 2800);
+    },
+    [moveLayerToSlide, clearMoveSubmenuTimer]
+  );
+
+  useEffect(() => {
+    return () => {
+      clearMoveSubmenuTimer();
+      if (moveToastTimerRef.current) clearTimeout(moveToastTimerRef.current);
+    };
+  }, [clearMoveSubmenuTimer]);
+
   useEffect(() => {
     if (!contextMenu.isOpen) {
       flushPendingColorUndo();
       setContextColorNotice(null);
+      setIsMoveSubmenuOpen(false);
+      clearMoveSubmenuTimer();
       return;
     }
     const handleOutsidePointerDown = (e: PointerEvent) => {
-      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const insideMain = contextMenuRef.current?.contains(target);
+      const insideSub = moveSubmenuRef.current?.contains(target);
+      if (!insideMain && !insideSub) {
         flushPendingColorUndo();
+        setIsMoveSubmenuOpen(false);
         setContextMenu((prev) => ({ ...prev, isOpen: false }));
       }
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         flushPendingColorUndo();
+        setIsMoveSubmenuOpen(false);
         setContextMenu((prev) => ({ ...prev, isOpen: false }));
       }
     };
@@ -386,7 +507,7 @@ export function StudioCanvasStage() {
       window.removeEventListener('pointerdown', handleOutsidePointerDown);
       window.removeEventListener('keydown', handleKey);
     };
-  }, [contextMenu.isOpen, flushPendingColorUndo]);
+  }, [contextMenu.isOpen, flushPendingColorUndo, clearMoveSubmenuTimer]);
 
   useLayoutEffect(() => {
     if (!contextMenu.isOpen || typeof window === 'undefined') return;
@@ -399,6 +520,27 @@ export function StudioCanvasStage() {
       top: Math.max(8, Math.min(window.innerHeight - menuH - 8, contextMenu.y)),
     });
   }, [contextMenu.isOpen, contextMenu.x, contextMenu.y, contextMenu.targetKind, contextMenu.layerId, contextColorNotice]);
+
+  useLayoutEffect(() => {
+    if (!contextMenu.isOpen || !isMoveSubmenuOpen || typeof window === 'undefined') return;
+    const menuEl = contextMenuRef.current;
+    const triggerEl = moveTriggerRef.current;
+    const subEl = moveSubmenuRef.current;
+    if (!menuEl || !triggerEl) return;
+
+    const menuRect = menuEl.getBoundingClientRect();
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const subRect = subEl?.getBoundingClientRect();
+    const subW = subRect?.width || 220;
+    const subH = subRect?.height || 200;
+
+    let left = menuRect.right + 4;
+    if (left + subW > window.innerWidth - 8) {
+      left = Math.max(8, menuRect.left - subW - 4);
+    }
+    const top = Math.max(8, Math.min(window.innerHeight - subH - 8, triggerRect.top - 6));
+    setSubmenuPos({ left, top });
+  }, [contextMenu.isOpen, isMoveSubmenuOpen, clampedMenuPos, slides.length]);
 
   const clearLongPress = useCallback(() => {
     if (longPressTimerRef.current) {
@@ -425,6 +567,8 @@ export function StudioCanvasStage() {
     setGroupScalingCorner(null);
     groupScaleRef.current = null;
     setIsRotating(false);
+    setCropDragHandle(null);
+    cropDragStartRef.current = null;
     setMarquee(null);
     setSnapGuides({});
     setSpacingGuides([]);
@@ -507,6 +651,15 @@ export function StudioCanvasStage() {
     const norm = toNormalizedCoords(e.clientX, e.clientY);
     if (!norm) return;
     const { x: clickX, y: clickY } = norm;
+
+    // Se houver recorte ativo, clicar fora da moldura aplica o recorte
+    const activeCropLayer = activeSlide.layers.find(
+      (l): l is StudioImageLayer => l.type === 'image' && Boolean(l.cropRect?.active)
+    );
+    if (activeCropLayer) {
+      applyCrop(activeCropLayer.id);
+      return;
+    }
 
     // Modo Conta-gotas (S2)
     if (isEyedropperActive) {
@@ -707,6 +860,34 @@ export function StudioCanvasStage() {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
+  const handleCropHandlePointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    handle: ResizeHandleType,
+    cropLayer: StudioImageLayer
+  ) => {
+    if (isHandTool || !cropLayer.cropRect?.active) return;
+    e.stopPropagation();
+    clearLongPress();
+    const norm = toNormalizedCoords(e.clientX, e.clientY);
+    if (!norm) return;
+    const fullBox = computeFullImageBoxFromCrop(cropLayer);
+    setCropDragHandle(handle);
+    cropDragStartRef.current = {
+      startX: norm.x,
+      startY: norm.y,
+      fullBox,
+      origCrop: {
+        x: cropLayer.cropRect.x,
+        y: cropLayer.cropRect.y,
+        width: cropLayer.cropRect.width,
+        height: cropLayer.cropRect.height,
+      },
+      rotation: cropLayer.rotation || 0,
+      aspect: cropLayer.cropRect.aspect || 'free',
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
   // ─────────────────────────────────────────────────────────────────────────────
   // Pointer Move
   // ─────────────────────────────────────────────────────────────────────────────
@@ -859,10 +1040,54 @@ export function StudioCanvasStage() {
       if (dist > 8) clearLongPress();
     }
 
+    // 0. Arraste das 4 bordas / cantos do Corte (Crop)
+    if (cropDragHandle && cropDragStartRef.current) {
+      const cropLayer = activeSlide.layers.find(
+        (l): l is StudioImageLayer => l.type === 'image' && Boolean(l.cropRect?.active)
+      );
+      if (!cropLayer?.cropRect) return;
+      const st = cropDragStartRef.current;
+      const rad = -(st.rotation * Math.PI) / 180;
+      const dxS = curX - st.startX;
+      const dyS = curY - st.startY;
+      const localDx = (dxS * Math.cos(rad) - dyS * Math.sin(rad)) / Math.max(0.05, st.fullBox.width);
+      const localDy = (dxS * Math.sin(rad) + dyS * Math.cos(rad)) / Math.max(0.05, st.fullBox.height);
+
+      const MIN_CROP = 0.05;
+      let left = st.origCrop.x;
+      let top = st.origCrop.y;
+      let right = st.origCrop.x + st.origCrop.width;
+      let bottom = st.origCrop.y + st.origCrop.height;
+
+      if (cropDragHandle.includes('w')) {
+        left = Math.max(0, Math.min(right - MIN_CROP, st.origCrop.x + localDx));
+      }
+      if (cropDragHandle.includes('e')) {
+        right = Math.min(1, Math.max(left + MIN_CROP, st.origCrop.x + st.origCrop.width + localDx));
+      }
+      if (cropDragHandle.includes('n')) {
+        top = Math.max(0, Math.min(bottom - MIN_CROP, st.origCrop.y + localDy));
+      }
+      if (cropDragHandle.includes('s')) {
+        bottom = Math.min(1, Math.max(top + MIN_CROP, st.origCrop.y + st.origCrop.height + localDy));
+      }
+
+      updateLayer(cropLayer.id, {
+        cropRect: {
+          ...cropLayer.cropRect,
+          x: Number(left.toFixed(4)),
+          y: Number(top.toFixed(4)),
+          width: Number((right - left).toFixed(4)),
+          height: Number((bottom - top).toFixed(4)),
+        },
+      });
+      return;
+    }
+
     const curLayer = activeSlide.layers.find((l) => l.id === selectedLayerId);
     if (!curLayer || isLayerEffectivelyLocked(curLayer)) return;
 
-    // 1. Rotação Contínua (haste ancorada na base da caixa: +90° no atan2 corresponde a 0° de rotação)
+    // 1. Rotação Contínua (Shift trava em incrementos de 15°)
     if (isRotating) {
       const centerX = rect.left + (curLayer.x + curLayer.width / 2) * rect.width;
       const centerY = rect.top + (curLayer.y + curLayer.height / 2) * rect.height;
@@ -871,7 +1096,10 @@ export function StudioCanvasStage() {
       while (angleDeg > 180) angleDeg -= 360;
       while (angleDeg <= -180) angleDeg += 360;
 
-      if (snapEnabled) {
+      if (e.shiftKey) {
+        angleDeg = Math.round(angleDeg / 15) * 15;
+        if (angleDeg <= -180) angleDeg = 180;
+      } else if (snapEnabled && !e.ctrlKey && !e.metaKey) {
         for (const snapAngle of [-180, -90, 0, 90, 180]) {
           if (Math.abs(angleDeg - snapAngle) <= 4) {
             angleDeg = snapAngle === -180 ? 180 : snapAngle;
@@ -884,7 +1112,7 @@ export function StudioCanvasStage() {
       return;
     }
 
-    // 2. Redimensionamento pelas 8 Bolinhas com Âncora Oposta Fixa
+    // 2. Redimensionamento pelas 8 Bolinhas (Shift mantém proporção, Alt redimensiona do centro)
     if (resizingHandle && dragStartRef.current) {
       const result = computeRotatedResize({
         handle: resizingHandle,
@@ -896,7 +1124,8 @@ export function StudioCanvasStage() {
         origH: dragStartRef.current.origH,
         rotation: dragStartRef.current.rotation,
         layerAspect: dragStartRef.current.aspectRatio,
-        freeAspect: e.shiftKey,
+        freeAspect: !e.shiftKey,
+        fromCenter: e.altKey,
       });
       gestureMutatedRef.current = true;
       const isCorner = resizingHandle === 'nw' || resizingHandle === 'ne' || resizingHandle === 'se' || resizingHandle === 'sw';
@@ -909,10 +1138,14 @@ export function StudioCanvasStage() {
       return;
     }
 
-    // 3. Arraste (Individual ou Grupo Multi-Selecionado) + Snaps Safe Area + Smart Spacing (px)
+    // 3. Arraste (Shift trava eixo X/Y; Ctrl/Cmd desativa Snap temporariamente)
     if (isDraggingBody && dragStartRef.current) {
-      const dx = curX - dragStartRef.current.startX;
-      const dy = curY - dragStartRef.current.startY;
+      let dx = curX - dragStartRef.current.startX;
+      let dy = curY - dragStartRef.current.startY;
+      if (e.shiftKey) {
+        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+        else dx = 0;
+      }
       const origins = dragStartRef.current.groupOrigins;
 
       if (origins && origins.size > 1) {
@@ -935,8 +1168,9 @@ export function StudioCanvasStage() {
       let nextY = dragStartRef.current.origY + dy;
       const guides: { x?: number; y?: number } = {};
       let nextSpacing: SmartSpacingGuide[] = [];
+      const effectiveSnap = snapEnabled && !e.ctrlKey && !e.metaKey;
 
-      if (snapEnabled) {
+      if (effectiveSnap) {
         const w = dragStartRef.current.origW;
         const h = dragStartRef.current.origH;
         const threshX = Math.min(0.014, Math.max(0.004, 7 / Math.max(1, rect.width)));
@@ -1119,6 +1353,8 @@ export function StudioCanvasStage() {
     setGroupScalingCorner(null);
     groupScaleRef.current = null;
     setIsRotating(false);
+    setCropDragHandle(null);
+    cropDragStartRef.current = null;
     setMarquee(null);
     dragStartRef.current = null;
     pointerStartPosRef.current = null;
@@ -1146,6 +1382,8 @@ export function StudioCanvasStage() {
     setGroupScalingCorner(null);
     groupScaleRef.current = null;
     setIsRotating(false);
+    setCropDragHandle(null);
+    cropDragStartRef.current = null;
     setMarquee(null);
     dragStartRef.current = null;
     pointerStartPosRef.current = null;
@@ -1197,14 +1435,27 @@ export function StudioCanvasStage() {
     const el = stageOuterRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!isHandTool && !e.ctrlKey) return;
+      if (!isHandTool && !e.ctrlKey && !e.metaKey && !e.altKey) return;
       e.preventDefault();
       const delta = e.deltaY > 0 ? -0.1 : 0.1;
-      setViewportZoom((z) => Math.max(0.5, Math.min(2.5, Number((z + delta).toFixed(2)))));
+      setViewportZoom((prevZoom) => {
+        const nextZoom = Math.max(0.5, Math.min(2.5, Number((prevZoom + delta).toFixed(2))));
+        if (nextZoom !== prevZoom && containerRef.current) {
+          const rect = containerRef.current.getBoundingClientRect();
+          const dxFromCenter = e.clientX - (rect.left + rect.width / 2);
+          const dyFromCenter = e.clientY - (rect.top + rect.height / 2);
+          const ratio = 1 - nextZoom / prevZoom;
+          setViewportPan((p) => ({
+            x: Math.max(-600, Math.min(600, p.x + dxFromCenter * ratio)),
+            y: Math.max(-600, Math.min(600, p.y + dyFromCenter * ratio)),
+          }));
+        }
+        return nextZoom;
+      });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [isHandTool, setViewportZoom]);
+  }, [isHandTool, setViewportZoom, setViewportPan]);
 
   const spiralTransform =
     goldenSpiralQuadrant === 1
@@ -1229,6 +1480,40 @@ export function StudioCanvasStage() {
               : 'Dica: Ative uma grade no menu Guias para alinhar elementos com equilíbrio áureo.';
 
   const invScale = 1 / Math.max(0.25, viewportZoom);
+  const [keyboardOffsetY, setKeyboardOffsetY] = useState(0);
+
+  useEffect(() => {
+    if (!editingTextLayerId || typeof window === 'undefined') {
+      setKeyboardOffsetY(0);
+      return;
+    }
+    const updateOffset = () => {
+      const vv = window.visualViewport;
+      const visibleH = vv ? vv.height : window.innerHeight;
+      const keyboardH = Math.max(0, window.innerHeight - visibleH);
+      if (keyboardH < 80) {
+        setKeyboardOffsetY(0);
+        return;
+      }
+      const editingLayer = activeSlide.layers.find((l) => l.id === editingTextLayerId);
+      const layerBottomRatio = editingLayer ? editingLayer.y + editingLayer.height : 0.7;
+      if (layerBottomRatio > 0.45) {
+        setKeyboardOffsetY(-Math.min(200, Math.round(keyboardH * 0.45)));
+      } else {
+        setKeyboardOffsetY(0);
+      }
+    };
+    updateOffset();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', updateOffset);
+    vv?.addEventListener('scroll', updateOffset);
+    window.addEventListener('resize', updateOffset);
+    return () => {
+      vv?.removeEventListener('resize', updateOffset);
+      vv?.removeEventListener('scroll', updateOffset);
+      window.removeEventListener('resize', updateOffset);
+    };
+  }, [editingTextLayerId, activeSlide.layers]);
   const selectedPxW = selectedLayer ? selectedLayer.width * stageSize.width * viewportZoom : 0;
   const selectedPxH = selectedLayer ? selectedLayer.height * stageSize.height * viewportZoom : 0;
   const showEdgeMidpoints = selectedPxW >= 64 && selectedPxH >= 64;
@@ -1252,35 +1537,85 @@ export function StudioCanvasStage() {
     }
     return '#ffffff';
   })();
-  const ctxQuickSwatches = Array.from(
-    new Set(
-      [
-        tokens.primaryColor,
-        tokens.secondaryColor,
-        tokens.tertiaryColor,
-        tokens.containerColor,
-        '#FFFFFF',
-        '#07090E',
-        '#FFCC00',
-        '#00D4FF',
-      ].filter(Boolean)
-    )
-  ).slice(0, 8);
+  const ctxQuickSwatches = useMemo(() => getOrgQuickSwatches(tokens), [tokens]);
+
+  const multiSelectionLayers = useMemo(
+    () => activeSlide.layers.filter((l) => selectedLayerIds.includes(l.id)),
+    [activeSlide.layers, selectedLayerIds]
+  );
+  const multiSelectionMeta = useMemo(() => {
+    if (multiSelectionLayers.length < 2) {
+      return { fitImagePair: null, fitTextPair: null, hasGroupMember: false };
+    }
+    const shapes = multiSelectionLayers.filter((l): l is StudioShapeLayer => l.type === 'shape');
+    const images = multiSelectionLayers.filter((l): l is StudioImageLayer => l.type === 'image');
+    const texts = multiSelectionLayers.filter((l): l is StudioTextLayer => l.type === 'text');
+    return {
+      fitImagePair: shapes.length === 1 && images.length === 1 ? { shape: shapes[0], image: images[0] } : null,
+      fitTextPair: shapes.length === 1 && texts.length === 1 ? { shape: shapes[0], text: texts[0] } : null,
+      hasGroupMember: multiSelectionLayers.some((l) => Boolean(l.folderId)),
+    };
+  }, [multiSelectionLayers]);
+
+  const isMultiCtx = contextMenu.isOpen && contextMenu.targetKind === 'layer' && selectedLayerIds.length >= 2;
+  const ctxRadiusSupported = Boolean(
+    ctxLayer?.type === 'shape' &&
+      ['rectangle', 'whiteboard-card', 'board', 'callout', 'speech-bubble'].includes((ctxLayer as StudioShapeLayer).shapeType)
+  );
+  const ctxMaxBorderRadius = ctxLayer
+    ? Math.max(16, Math.round(Math.min(ctxLayer.width * dims.width, ctxLayer.height * dims.height) / 2))
+    : 120;
+  const isPersonalScope = scope === 'personal' || orgSlug === 'personal';
 
   return (
     <div
       ref={stageOuterRef}
-      className="relative flex flex-col items-center justify-center w-full h-full flex-1 min-h-0 p-2 sm:p-4 select-none gap-2 touch-none overflow-hidden rounded-2xl bg-[#dfe4ee] dark:bg-[#0c0f16] border border-border-subtle shadow-inner"
+      className="relative flex flex-col items-center justify-center w-full h-full flex-1 min-h-0 pt-12 pb-3 px-2 sm:px-4 select-none gap-2 touch-none overflow-hidden rounded-2xl bg-app border border-border-subtle shadow-inner"
       onContextMenu={handleContextMenu}
       onTouchStart={(e) => {
         if (e.touches.length > 1) clearLongPress();
+      }}
+      onPointerDown={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-stage-canvas]') || target?.closest('[data-stage-ui]')) return;
+        backdropPointerRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY };
+      }}
+      onPointerUp={(e) => {
+        const bp = backdropPointerRef.current;
+        if (!bp || bp.pointerId !== e.pointerId) return;
+        backdropPointerRef.current = null;
+        const dx = e.clientX - bp.startX;
+        const dy = e.clientY - bp.startY;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 5) {
+          if (editingTextLayerId) setEditingTextLayerId(null);
+          cancelCrop();
+          setSelectedLayerId(null);
+          setSlideMenuOpen(false);
+          if (contextMenu.isOpen) setContextMenu((prev) => ({ ...prev, isOpen: false }));
+          return;
+        }
+        const canSwipeSlide =
+          viewportZoom <= 1.01 && !isDraggingBody && !isHandTool && !resizingHandle && !isRotating;
+        if (canSwipeSlide && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          const curIdx = slides.findIndex((s) => s.id === activeSlide.id);
+          if (dx < 0) {
+            if (curIdx >= 0 && curIdx < slides.length - 1) {
+              setActiveSlideId(slides[curIdx + 1].id);
+            } else if (resolvedFormat.maxSlides === null || slides.length < resolvedFormat.maxSlides) {
+              addSlide();
+            }
+          } else if (dx > 0 && curIdx > 0) {
+            setActiveSlideId(slides[curIdx - 1].id);
+          }
+        }
       }}
     >
       {/* Palco 1:1 com ResizeObserver (sem letterbox) */}
       <div
         ref={containerRef}
         data-stage-canvas="true"
-        className={`relative shrink-0 touch-none select-none ${
+        className={`relative shrink-0 touch-none select-none rounded-lg border border-border-subtle shadow-2xl ${
           isHandTool
             ? isPanningViewport
               ? 'cursor-grabbing'
@@ -1292,7 +1627,7 @@ export function StudioCanvasStage() {
         style={{
           width: stageSize.width,
           height: stageSize.height,
-          transform: `translate3d(${viewportPan.x}px, ${viewportPan.y}px, 0) scale(${viewportZoom})`,
+          transform: `translate3d(${viewportPan.x}px, ${viewportPan.y + (editingTextLayerId ? keyboardOffsetY : 0)}px, 0) scale(${viewportZoom})`,
           transformOrigin: 'center center',
         }}
         onPointerDown={handleStagePointerDown}
@@ -1306,7 +1641,10 @@ export function StudioCanvasStage() {
           const hit = [...activeSlide.layers].reverse().find(
             (l) => isLayerEffectivelyVisible(l) && isPointInRotatedLayer(norm.x, norm.y, l)
           );
-          if (!hit) return;
+          if (!hit) {
+            resetViewport();
+            return;
+          }
           const isAlreadySingleSelected = selectedLayerIds.length === 1 && selectedLayerIds[0] === hit.id;
           if (hit.folderId && folderMaps.groups.has(hit.folderId) && !isAlreadySingleSelected) {
             setSelectedLayerId(hit.id);
@@ -1315,6 +1653,26 @@ export function StudioCanvasStage() {
           if (hit.type === 'text' && !isLayerEffectivelyLocked(hit)) {
             setSelectedLayerId(hit.id);
             setEditingTextLayerId(hit.id);
+          } else if (hit.type === 'shape' && !isLayerEffectivelyLocked(hit)) {
+            const shapeHit = hit as StudioShapeLayer;
+            if (shapeHit.attachedTextId) {
+              const attached = activeSlide.layers.find((l) => l.id === shapeHit.attachedTextId && l.type === 'text');
+              if (attached && !isLayerEffectivelyLocked(attached)) {
+                setSelectedLayerId(attached.id);
+                setEditingTextLayerId(attached.id);
+                return;
+              }
+            }
+            if (shapeHit.shapeType === 'whiteboard-card' || shapeHit.shapeType === 'board') {
+              const newTextId = fitTextIntoShape(shapeHit.id);
+              if (newTextId) setEditingTextLayerId(newTextId);
+            } else if (shapeHit.frameClip) {
+              setSelectedLayerId(shapeHit.id);
+              setFrameAdjustShapeId(shapeHit.id);
+            }
+          } else if (hit.type === 'image' && !isLayerEffectivelyLocked(hit) && (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) {
+            setSelectedLayerId(hit.id);
+            enterCropMode(hit.id);
           }
         }}
       >
@@ -1629,6 +1987,43 @@ export function StudioCanvasStage() {
                   </button>
                 ))}
                 <span className="w-px h-3.5 bg-white/20 mx-0.5" />
+                {multiSelectionMeta.fitImagePair && (
+                  <button
+                    type="button"
+                    title="Encaixar Foto na Forma"
+                    onClick={() => fitImageIntoShape(multiSelectionMeta.fitImagePair!.shape.id, multiSelectionMeta.fitImagePair!.image.id)}
+                    className="px-1.5 py-0.5 rounded bg-[#FFCC00] text-black text-[10px] font-bold hover:bg-[#FFD633] cursor-pointer"
+                  >
+                    Encaixar
+                  </button>
+                )}
+                {multiSelectionMeta.fitTextPair && (
+                  <button
+                    type="button"
+                    title="Encaixar Texto na Forma"
+                    onClick={() => fitTextIntoShape(multiSelectionMeta.fitTextPair!.shape.id, multiSelectionMeta.fitTextPair!.text.id)}
+                    className="px-1.5 py-0.5 rounded bg-[#FFCC00] text-black text-[10px] font-bold hover:bg-[#FFD633] cursor-pointer"
+                  >
+                    Encaixar Texto
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="Agrupar (Ctrl+G)"
+                  onClick={() => groupSelectedLayers()}
+                  className="p-0.5 hover:text-[#00D4FF] cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[14px]">workspaces</span>
+                </button>
+                <button
+                  type="button"
+                  title="Mesclar Seleção"
+                  onClick={() => mergeSelectedLayers()}
+                  className="p-0.5 hover:text-[#00FF66] cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[14px]">merge_type</span>
+                </button>
+                <span className="w-px h-3.5 bg-white/20 mx-0.5" />
                 <button
                   type="button"
                   title="Duplicar seleção"
@@ -1691,8 +2086,165 @@ export function StudioCanvasStage() {
             </div>
           )}
 
+          {/* Moldura de Corte (Crop Box) com 4 bordas pretas arrastáveis e máscara escura */}
+          {!isHandTool &&
+            (() => {
+              const cropLayer = activeSlide.layers.find(
+                (l): l is StudioImageLayer => l.type === 'image' && Boolean(l.cropRect?.active)
+              );
+              if (!cropLayer?.cropRect || !isLayerEffectivelyVisible(cropLayer)) return null;
+              const cr = cropLayer.cropRect;
+              const fullBox = computeFullImageBoxFromCrop(cropLayer);
+              const imgUrl = cropLayer.resolvedUrl || cropLayer.src;
+              const edgeHandles: Array<{ id: ResizeHandleType; style: React.CSSProperties; cursor: string; barClass: string }> = [
+                {
+                  id: 'n',
+                  style: { left: '50%', top: '0%', transform: `translate(-50%, -50%) scale(${invScale})` },
+                  cursor: 'cursor-ns-resize',
+                  barClass: 'w-11 h-2 bg-black border border-white/90 rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.85)]',
+                },
+                {
+                  id: 's',
+                  style: { left: '50%', top: '100%', transform: `translate(-50%, -50%) scale(${invScale})` },
+                  cursor: 'cursor-ns-resize',
+                  barClass: 'w-11 h-2 bg-black border border-white/90 rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.85)]',
+                },
+                {
+                  id: 'w',
+                  style: { left: '0%', top: '50%', transform: `translate(-50%, -50%) scale(${invScale})` },
+                  cursor: 'cursor-ew-resize',
+                  barClass: 'w-2 h-11 bg-black border border-white/90 rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.85)]',
+                },
+                {
+                  id: 'e',
+                  style: { left: '100%', top: '50%', transform: `translate(-50%, -50%) scale(${invScale})` },
+                  cursor: 'cursor-ew-resize',
+                  barClass: 'w-2 h-11 bg-black border border-white/90 rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.85)]',
+                },
+              ];
+              const cornerHandles: Array<{ id: ResizeHandleType; left: string; top: string; cursor: string }> = [
+                { id: 'nw', left: '0%', top: '0%', cursor: 'cursor-nwse-resize' },
+                { id: 'ne', left: '100%', top: '0%', cursor: 'cursor-nesw-resize' },
+                { id: 'sw', left: '0%', top: '100%', cursor: 'cursor-nesw-resize' },
+                { id: 'se', left: '100%', top: '100%', cursor: 'cursor-nwse-resize' },
+              ];
+              return (
+                <div
+                  className="absolute z-40 pointer-events-none"
+                  style={{
+                    left: `${fullBox.x * 100}%`,
+                    top: `${fullBox.y * 100}%`,
+                    width: `${fullBox.width * 100}%`,
+                    height: `${fullBox.height * 100}%`,
+                    transform: cropLayer.rotation ? `rotate(${cropLayer.rotation}deg)` : undefined,
+                    transformOrigin: 'center center',
+                  }}
+                >
+                  {/* Imagem completa de fundo durante o recorte */}
+                  <img
+                    src={imgUrl}
+                    alt=""
+                    draggable={false}
+                    className={`w-full h-full pointer-events-none select-none ${
+                      cropLayer.aspectFit === 'contain' ? 'object-contain' : 'object-cover'
+                    }`}
+                  />
+                  {/* Máscara escura externa às 4 bordas do recorte */}
+                  <div className="absolute left-0 top-0 right-0 bg-black/65 pointer-events-none" style={{ height: `${cr.y * 100}%` }} />
+                  <div className="absolute left-0 bottom-0 right-0 bg-black/65 pointer-events-none" style={{ height: `${Math.max(0, 1 - cr.y - cr.height) * 100}%` }} />
+                  <div
+                    className="absolute left-0 bg-black/65 pointer-events-none"
+                    style={{ top: `${cr.y * 100}%`, height: `${cr.height * 100}%`, width: `${cr.x * 100}%` }}
+                  />
+                  <div
+                    className="absolute right-0 bg-black/65 pointer-events-none"
+                    style={{
+                      top: `${cr.y * 100}%`,
+                      height: `${cr.height * 100}%`,
+                      width: `${Math.max(0, 1 - cr.x - cr.width) * 100}%`,
+                    }}
+                  />
+
+                  {/* Moldura ativa de recorte */}
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute ring-1 ring-white/95 shadow-[0_0_0_1px_rgba(0,0,0,0.8)] pointer-events-auto"
+                    style={{
+                      left: `${cr.x * 100}%`,
+                      top: `${cr.y * 100}%`,
+                      width: `${cr.width * 100}%`,
+                      height: `${cr.height * 100}%`,
+                    }}
+                  >
+                    {/* Grade dos terços sutil */}
+                    <div className="absolute inset-0 grid grid-cols-3 grid-rows-3 pointer-events-none">
+                      {Array.from({ length: 9 }).map((_, idx) => (
+                        <div key={idx} className="border border-white/20" />
+                      ))}
+                    </div>
+
+                    {/* 4 Bordas pretas sólidas com contorno claro arrastáveis */}
+                    {edgeHandles.map((h) => (
+                      <div
+                        key={h.id}
+                        onPointerDown={(e) => handleCropHandlePointerDown(e, h.id, cropLayer)}
+                        style={h.style}
+                        // eslint-disable-next-line react-hooks/refs
+                        className={`absolute ${h.cursor} w-9 h-9 flex items-center justify-center pointer-events-auto z-50 group`}
+                        title="Arrastar borda para recortar"
+                      >
+                        <span className={`${h.barClass} group-hover:scale-110 transition-transform block`} />
+                      </div>
+                    ))}
+
+                    {/* 4 Cantos pretos com contorno claro */}
+                    {cornerHandles.map((c) => (
+                      <div
+                        key={c.id}
+                        onPointerDown={(e) => handleCropHandlePointerDown(e, c.id, cropLayer)}
+                        style={{ left: c.left, top: c.top, transform: `translate(-50%, -50%) scale(${invScale})` }}
+                        className={`absolute ${c.cursor} w-7 h-7 flex items-center justify-center pointer-events-auto z-50 group`}
+                        title="Arrastar canto para recortar"
+                      >
+                        <span className="w-3.5 h-3.5 bg-black border border-white/95 rounded-xs shadow-[0_1px_4px_rgba(0,0,0,0.85)] group-hover:scale-125 transition-transform block" />
+                      </div>
+                    ))}
+
+                    {/* Barra flutuante de confirmação/cancelamento */}
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="absolute left-1/2 flex items-center gap-1.5 bg-black/90 border border-white/25 rounded-lg px-2 py-1 shadow-xl z-50 pointer-events-auto whitespace-nowrap"
+                      style={{ top: 'calc(100% + 10px)', transform: `translateX(-50%) scale(${invScale})`, transformOrigin: 'top center' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => applyCrop(cropLayer.id)}
+                        className="px-2 py-0.5 rounded bg-[#FFCC00] text-black text-[10px] font-black cursor-pointer hover:brightness-105"
+                      >
+                        Aplicar (Enter)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cancelCrop(cropLayer.id)}
+                        className="px-2 py-0.5 rounded bg-white/10 text-white text-[10px] font-bold cursor-pointer hover:bg-white/20"
+                      >
+                        Cancelar (Esc)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => resetCrop(cropLayer.id)}
+                        className="px-2 py-0.5 rounded bg-white/10 text-white/80 text-[10px] font-bold cursor-pointer hover:bg-white/20"
+                      >
+                        Resetar
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
           {/* Bounding Box Individual: ring-2 (sem shift), 8 bolinhas exatas e escala inversa */}
-          {!isHandTool && selectedLayer && isLayerEffectivelyVisible(selectedLayer) && (
+          {!isHandTool && selectedLayer && isLayerEffectivelyVisible(selectedLayer) && !(selectedLayer.type === 'image' && selectedLayer.cropRect?.active) && (
             <div
               className="absolute ring-2 ring-[#FFCC00] rounded-xs pointer-events-none"
               style={{
@@ -1728,6 +2280,20 @@ export function StudioCanvasStage() {
                       >
                         <span className="material-symbols-outlined text-[13px]">edit</span>
                         <span>Editar</span>
+                      </button>
+                    )}
+                    {selectedLayer.type === 'image' && (
+                      <button
+                        type="button"
+                        title="Recortar Imagem (C)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          enterCropMode(selectedLayer.id);
+                        }}
+                        className="px-1.5 h-5 rounded text-white hover:text-[#FFCC00] flex items-center gap-1 cursor-pointer transition-colors text-[10px] font-bold"
+                      >
+                        <span className="material-symbols-outlined text-[13px]">crop</span>
+                        <span>Recortar</span>
                       </button>
                     )}
                     <button
@@ -1842,12 +2408,16 @@ export function StudioCanvasStage() {
           >
             <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-fg-muted border-b border-border-subtle mb-1 flex items-center justify-between">
               <span className="truncate">
-                {contextMenu.targetKind === 'slide-bg' ? 'Fundo do Slide' : `Ações • ${ctxLayer?.name || 'Camada'}`}
+                {contextMenu.targetKind === 'slide-bg'
+                  ? 'Fundo do Slide'
+                  : isMultiCtx
+                    ? `Ações • ${selectedLayerIds.length} selecionados`
+                    : `Ações • ${ctxLayer?.name || 'Camada'}`}
               </span>
               <span className="material-symbols-outlined text-[13px] text-amber-500 shrink-0">flash_on</span>
             </div>
 
-            {ctxShowQuickColor && (
+            {ctxShowQuickColor && !isMultiCtx && (
               <div className="px-2 py-1.5 mb-1 rounded-xl bg-surface-hover/50 border border-border-subtle space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-fg-muted">
@@ -1869,18 +2439,18 @@ export function StudioCanvasStage() {
                 </div>
 
                 <div className="flex items-center gap-1 flex-wrap">
-                  {ctxQuickSwatches.map((hex) => (
+                  {ctxQuickSwatches.map((swatch) => (
                     <button
-                      key={hex}
+                      key={swatch.hex}
                       type="button"
-                      onClick={() => applyQuickColor(hex, true, contextMenu.targetKind, ctxLayer)}
-                      title={`Aplicar ${hex}`}
+                      onClick={() => applyQuickColor(swatch.hex, true, contextMenu.targetKind, ctxLayer)}
+                      title={`${swatch.label} (${swatch.hex})`}
                       className={`w-5 h-5 rounded-md border transition-transform hover:scale-110 cursor-pointer ${
-                        ctxTargetColor.toLowerCase() === hex.toLowerCase()
+                        ctxTargetColor.toLowerCase() === swatch.hex.toLowerCase()
                           ? 'ring-2 ring-[#FFCC00] border-black'
                           : 'border-white/25'
                       }`}
-                      style={{ backgroundColor: hex }}
+                      style={{ backgroundColor: swatch.hex }}
                     />
                   ))}
                   {ctxLayer?.type === 'logo' && ctxLayer.monochrome && (
@@ -1917,8 +2487,277 @@ export function StudioCanvasStage() {
               </div>
             )}
 
-            {contextMenu.targetKind === 'layer' && ctxLayer ? (
+            {/* Controle universal de Opacidade (logo abaixo de Cor Rápida) */}
+            {contextMenu.targetKind === 'layer' && ctxLayer && (
+              <div className="px-2 py-1.5 mb-1 rounded-xl bg-surface-hover/50 border border-border-subtle space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold uppercase tracking-wider text-fg-muted">Opacidade</span>
+                  <span className="font-mono font-bold text-fg tabular-nums">
+                    {Math.round(((isMultiCtx ? multiSelectionLayers[0]?.opacity : ctxLayer.opacity) ?? 1) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(((isMultiCtx ? multiSelectionLayers[0]?.opacity : ctxLayer.opacity) ?? 1) * 100)}
+                  onPointerDown={() => beginGestureSnapshot()}
+                  onChange={(e) => {
+                    const nextOp = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+                    if (isMultiCtx) {
+                      updateLayersBatch(selectedLayerIds.map((id) => ({ id, patch: { opacity: nextOp } })));
+                    } else {
+                      updateLayer(ctxLayer.id, { opacity: nextOp });
+                    }
+                  }}
+                  onPointerUp={() => commitGestureSnapshot('Alterar opacidade')}
+                  className="w-full h-1.5 accent-[#FFCC00] cursor-pointer"
+                />
+              </div>
+            )}
+
+            {/* Raio da Borda para Retângulos e Cards */}
+            {!isMultiCtx && ctxRadiusSupported && ctxLayer?.type === 'shape' && (
+              <div className="px-2 py-1.5 mb-1 rounded-xl bg-surface-hover/50 border border-border-subtle space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] gap-1">
+                  <span className="font-bold uppercase tracking-wider text-fg-muted">Raio da Borda</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={ctxMaxBorderRadius}
+                      value={Math.round((ctxLayer as StudioShapeLayer).borderRadius ?? ((ctxLayer as StudioShapeLayer).shapeType === 'whiteboard-card' || (ctxLayer as StudioShapeLayer).shapeType === 'board' ? 24 : 0))}
+                      onChange={(e) => {
+                        const val = Math.max(0, Math.min(ctxMaxBorderRadius, Number(e.target.value) || 0));
+                        updateLayer(ctxLayer.id, { borderRadius: val });
+                      }}
+                      className="w-11 px-1 py-0.5 rounded bg-surface border border-border-subtle text-right font-mono text-[10px] text-fg"
+                    />
+                    <span className="text-fg-muted">px</span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={ctxMaxBorderRadius}
+                  value={Math.round((ctxLayer as StudioShapeLayer).borderRadius ?? ((ctxLayer as StudioShapeLayer).shapeType === 'whiteboard-card' ? 24 : 0))}
+                  onPointerDown={() => beginGestureSnapshot()}
+                  onChange={(e) => {
+                    updateLayer(ctxLayer.id, { borderRadius: Number(e.target.value) });
+                  }}
+                  onPointerUp={() => commitGestureSnapshot('Alterar raio da borda')}
+                  className="w-full h-1.5 accent-[#FFCC00] cursor-pointer"
+                />
+                <div className="flex items-center gap-1">
+                  {[
+                    { label: '0', val: 0 },
+                    { label: '8', val: 8 },
+                    { label: '16', val: 16 },
+                    { label: '32', val: 32 },
+                    { label: 'Máx', val: ctxMaxBorderRadius },
+                  ].map((p) => {
+                    const curR = Math.round((ctxLayer as StudioShapeLayer).borderRadius ?? ((ctxLayer as StudioShapeLayer).shapeType === 'whiteboard-card' || (ctxLayer as StudioShapeLayer).shapeType === 'board' ? 24 : 0));
+                    const active = curR === p.val;
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => {
+                          commitHistorySnapshot(slides, 'Preset raio da borda');
+                          updateLayer(ctxLayer.id, { borderRadius: p.val });
+                        }}
+                        className={`flex-1 py-0.5 rounded text-[9px] font-bold border cursor-pointer ${
+                          active
+                            ? 'bg-[#FFCC00] text-black border-[#FFCC00]'
+                            : 'bg-surface border-border-subtle text-fg-secondary hover:border-[#FFCC00]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {isMultiCtx ? (
               <div className="space-y-0.5">
+                {multiSelectionMeta.fitImagePair && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fitImageIntoShape(multiSelectionMeta.fitImagePair!.shape.id, multiSelectionMeta.fitImagePair!.image.id);
+                      setContextMenu((p) => ({ ...p, isOpen: false }));
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left bg-[#FFCC00]/15 text-[#FFCC00] hover:bg-[#FFCC00]/25 cursor-pointer font-bold"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">crop_free</span>
+                    <span>Encaixar Foto na Forma</span>
+                  </button>
+                )}
+                {multiSelectionMeta.fitTextPair && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fitTextIntoShape(multiSelectionMeta.fitTextPair!.shape.id, multiSelectionMeta.fitTextPair!.text.id);
+                      setContextMenu((p) => ({ ...p, isOpen: false }));
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left bg-[#FFCC00]/15 text-[#FFCC00] hover:bg-[#FFCC00]/25 cursor-pointer font-bold"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">text_fields</span>
+                    <span>Encaixar Texto na Forma</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    groupSelectedLayers();
+                    setContextMenu((p) => ({ ...p, isOpen: false }));
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover hover:text-[#00D4FF] cursor-pointer font-semibold"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-[15px]">workspaces</span>
+                    <span>Agrupar</span>
+                  </span>
+                  <span className="text-[9px] text-fg-muted font-mono">Ctrl+G</span>
+                </button>
+                {multiSelectionMeta.hasGroupMember && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ungroupSelectedLayers();
+                      setContextMenu((p) => ({ ...p, isOpen: false }));
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-[15px]">group_off</span>
+                      <span>Desagrupar</span>
+                    </span>
+                    <span className="text-[9px] text-fg-muted font-mono">Ctrl+Shift+G</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    mergeSelectedLayers();
+                    setContextMenu((p) => ({ ...p, isOpen: false }));
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover hover:text-[#00FF66] cursor-pointer font-semibold"
+                >
+                  <span className="material-symbols-outlined text-[15px]">merge_type</span>
+                  <span>Mesclar Seleção</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    duplicateLayersBatch(selectedLayerIds);
+                    setContextMenu((p) => ({ ...p, isOpen: false }));
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover hover:text-[#FFCC00] cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">content_copy</span>
+                  <span>Duplicar Seleção</span>
+                </button>
+                <div className="border-t border-border-subtle my-1" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeLayersBatch(selectedLayerIds);
+                    setContextMenu((p) => ({ ...p, isOpen: false }));
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-red-500 hover:bg-red-500/10 cursor-pointer font-bold"
+                >
+                  <span className="material-symbols-outlined text-[15px]">delete</span>
+                  <span>Deletar Seleção</span>
+                </button>
+              </div>
+            ) : contextMenu.targetKind === 'layer' && ctxLayer ? (
+              <div className="space-y-0.5">
+                {ctxLayer.type === 'shape' && !isLayerEffectivelyLocked(ctxLayer) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVaultTargetShapeId(ctxLayer.id);
+                        setContextMenu((p) => ({ ...p, isOpen: false }));
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover hover:text-[#FFCC00] cursor-pointer font-semibold"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">add_photo_alternate</span>
+                      <span>{(ctxLayer as StudioShapeLayer).frameClip ? 'Trocar Foto Encaixada' : 'Encaixar Foto'}</span>
+                    </button>
+                    {(ctxLayer as StudioShapeLayer).frameClip && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFrameAdjustShapeId(ctxLayer.id);
+                            setContextMenu((p) => ({ ...p, isOpen: false }));
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover hover:text-[#00D4FF] cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">tune</span>
+                          <span>Ajustar Enquadramento</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            unfitFromShape(ctxLayer.id, 'image');
+                            setContextMenu((p) => ({ ...p, isOpen: false }));
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-amber-500 hover:bg-amber-500/10 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">link_off</span>
+                          <span>Desencaixar Foto</span>
+                        </button>
+                      </>
+                    )}
+                    {(ctxLayer as StudioShapeLayer).attachedTextId ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tid = (ctxLayer as StudioShapeLayer).attachedTextId!;
+                            setSelectedLayerId(tid);
+                            setEditingTextLayerId(tid);
+                            setContextMenu((p) => ({ ...p, isOpen: false }));
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover hover:text-[#FFCC00] cursor-pointer font-bold"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">edit</span>
+                          <span>Editar Texto</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            unfitFromShape(ctxLayer.id, 'text');
+                            setContextMenu((p) => ({ ...p, isOpen: false }));
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-amber-500 hover:bg-amber-500/10 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">link_off</span>
+                          <span>Desencaixar Texto</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newTid = fitTextIntoShape(ctxLayer.id);
+                          if (newTid) setEditingTextLayerId(newTid);
+                          setContextMenu((p) => ({ ...p, isOpen: false }));
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover hover:text-[#FFCC00] cursor-pointer font-semibold"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">text_fields</span>
+                        <span>Adicionar Texto Dentro</span>
+                      </button>
+                    )}
+                    <div className="border-t border-border-subtle my-1" />
+                  </>
+                )}
                 {ctxLayer.type === 'text' && !isLayerEffectivelyLocked(ctxLayer) && (
                   <button
                     type="button"
@@ -1939,6 +2778,29 @@ export function StudioCanvasStage() {
                 >
                   <span className="material-symbols-outlined text-[15px]">content_copy</span>
                   <span>Duplicar Camada</span>
+                </button>
+                <button
+                  ref={moveTriggerRef}
+                  type="button"
+                  onMouseEnter={openMoveSubmenu}
+                  onMouseLeave={scheduleCloseMoveSubmenu}
+                  onClick={() => {
+                    clearMoveSubmenuTimer();
+                    setIsMoveSubmenuOpen((prev) => !prev);
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={isMoveSubmenuOpen}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left cursor-pointer transition-colors ${
+                    isMoveSubmenuOpen
+                      ? 'bg-surface-hover text-[#FFCC00]'
+                      : 'text-fg hover:bg-surface-hover hover:text-[#FFCC00]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="material-symbols-outlined text-[15px] shrink-0">drive_file_move</span>
+                    <span className="truncate">Enviar para tela</span>
+                  </span>
+                  <span className="material-symbols-outlined text-[15px] text-fg-muted shrink-0">chevron_right</span>
                 </button>
                 <button
                   type="button"
@@ -1972,6 +2834,16 @@ export function StudioCanvasStage() {
                   <span className="material-symbols-outlined text-[15px]">{ctxLayer.locked ? 'lock_open' : 'lock'}</span>
                   <span>{ctxLayer.locked ? 'Desbloquear' : 'Bloquear'}</span>
                 </button>
+                {ctxLayer.type === 'image' && !ctxLayer.locked && (
+                  <button
+                    type="button"
+                    onClick={() => { enterCropMode(ctxLayer.id); setContextMenu((p) => ({ ...p, isOpen: false })); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-fg hover:bg-surface-hover cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">crop</span>
+                    <span>Recortar Imagem (C)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => { resetLayerTransform(ctxLayer.id); setContextMenu((p) => ({ ...p, isOpen: false })); }}
@@ -1998,6 +2870,110 @@ export function StudioCanvasStage() {
           </div>
       )}
 
+      {/* Submenu "Enviar para tela" */}
+      {contextMenu.isOpen && contextMenu.targetKind === 'layer' && ctxLayer && isMoveSubmenuOpen && (() => {
+        const subThumbH = 22;
+        const subThumbW = Math.max(16, Math.round(subThumbH * (dims.width / Math.max(1, dims.height))));
+        const pageLimitReached = resolvedFormat.maxSlides !== null && slides.length >= resolvedFormat.maxSlides;
+        return (
+          <div
+            ref={moveSubmenuRef}
+            role="menu"
+            onMouseEnter={openMoveSubmenu}
+            onMouseLeave={scheduleCloseMoveSubmenu}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: submenuPos.left, top: submenuPos.top }}
+            className="fixed z-[60] w-[220px] max-w-[calc(100vw-16px)] max-h-[min(320px,calc(100dvh-16px))] overflow-y-auto rounded-2xl bg-surface/95 border border-border-subtle p-1.5 shadow-2xl backdrop-blur-xl text-fg text-xs animate-in fade-in zoom-in-95 duration-100"
+          >
+            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-fg-muted border-b border-border-subtle mb-1">
+              Destino
+            </div>
+            <div className="space-y-0.5">
+              {slides.map((slide, idx) => {
+                const isCurrent = slide.id === activeSlide.id;
+                const label =
+                  aspectRatio === 'panfleto'
+                    ? idx === 0
+                      ? 'Frente'
+                      : idx === 1
+                        ? 'Verso'
+                        : `Tela ${idx + 1}`
+                    : `Tela ${idx + 1}`;
+                return (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    role="menuitem"
+                    disabled={isCurrent}
+                    // eslint-disable-next-line react-hooks/refs
+                    onClick={() => handleMoveToSlide(ctxLayer.id, slide.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${
+                      isCurrent
+                        ? 'opacity-50 cursor-not-allowed text-fg-muted'
+                        : 'text-fg hover:bg-surface-hover hover:text-[#FFCC00] cursor-pointer'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="rounded overflow-hidden border border-border-subtle shrink-0 bg-black/20">
+                        <SlideThumbnail
+                          slide={slide}
+                          isActive={false}
+                          thumbW={subThumbW}
+                          thumbH={subThumbH}
+                          fullW={dims.width}
+                          fullH={dims.height}
+                        />
+                      </span>
+                      <span className="truncate font-medium">{label}</span>
+                    </span>
+                    {isCurrent && (
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-surface-hover text-fg-muted shrink-0">
+                        Atual
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="border-t border-border-subtle my-1" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={pageLimitReached}
+              onClick={() => handleMoveToSlide(ctxLayer.id, 'new')}
+              title={
+                pageLimitReached
+                  ? resolvedFormat.isSinglePageOnly
+                    ? 'Página única: não permite múltiplas telas'
+                    : 'Limite de telas atingido neste formato'
+                  : 'Criar nova tela e mover elemento'
+              }
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left font-semibold transition-colors ${
+                pageLimitReached
+                  ? 'opacity-40 cursor-not-allowed text-fg-muted'
+                  : 'text-fg hover:bg-surface-hover hover:text-[#FFCC00] cursor-pointer'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[15px]">add</span>
+              <span>Nova tela</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Toast discreto de confirmação de movimentação */}
+      {moveToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] px-3.5 py-2 rounded-xl bg-surface/95 border border-border-subtle shadow-xl backdrop-blur-xl text-xs font-medium text-fg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+        >
+          <span className="material-symbols-outlined text-[15px] text-emerald-500 shrink-0">check_circle</span>
+          <span>{moveToast}</span>
+        </div>
+      )}
+
       {/* Dicas Rápidas de Equilíbrio Visual */}
       {showCompositionTips && (
         <div className="px-3 py-1.5 rounded-xl bg-surface/95 border border-emerald-500/35 text-[11px] text-fg shadow-md backdrop-blur-md flex items-center gap-2 max-w-md text-center animate-in fade-in">
@@ -2005,6 +2981,347 @@ export function StudioCanvasStage() {
           <span>{activeTipText}</span>
         </div>
       )}
+
+      {/* Popover de Ajuste de Enquadramento da Foto Encaixada */}
+      {frameAdjustShapeId && (() => {
+        const fShape = activeSlide.layers.find((l) => l.id === frameAdjustShapeId && l.type === 'shape') as StudioShapeLayer | undefined;
+        if (!fShape?.frameClip) return null;
+        const fc = fShape.frameClip;
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed bottom-6 right-6 z-50 w-64 rounded-2xl bg-surface/95 border border-border-subtle p-3 shadow-2xl backdrop-blur-xl text-xs space-y-2.5"
+          >
+            <div className="flex items-center justify-between border-b border-border-subtle pb-1.5">
+              <span className="font-bold text-fg">Enquadramento • {fShape.name}</span>
+              <button
+                type="button"
+                onClick={() => setFrameAdjustShapeId(null)}
+                className="p-0.5 rounded hover:bg-surface-hover text-fg-muted hover:text-fg cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[15px]">close</span>
+              </button>
+            </div>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[10px] text-fg-secondary font-bold">
+                <span>Zoom</span>
+                <span>{fc.zoom.toFixed(2)}x</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={3}
+                step={0.05}
+                value={fc.zoom}
+                onPointerDown={() => beginGestureSnapshot()}
+                onChange={(e) => updateLayer(fShape.id, { frameClip: { ...fc, zoom: Number(e.target.value) } })}
+                onPointerUp={() => commitGestureSnapshot('Zoom da foto encaixada')}
+                className="w-full h-1.5 accent-[#FFCC00] cursor-pointer"
+              />
+            </label>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[10px] text-fg-secondary font-bold">
+                <span>Posição Horizontal</span>
+                <span>{Math.round(fc.panX * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={-50}
+                max={50}
+                step={1}
+                value={Math.round(fc.panX * 100)}
+                onPointerDown={() => beginGestureSnapshot()}
+                onChange={(e) => updateLayer(fShape.id, { frameClip: { ...fc, panX: Number(e.target.value) / 100 } })}
+                onPointerUp={() => commitGestureSnapshot('Pan X da foto encaixada')}
+                className="w-full h-1.5 accent-[#FFCC00] cursor-pointer"
+              />
+            </label>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[10px] text-fg-secondary font-bold">
+                <span>Posição Vertical</span>
+                <span>{Math.round(fc.panY * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={-50}
+                max={50}
+                step={1}
+                value={Math.round(fc.panY * 100)}
+                onPointerDown={() => beginGestureSnapshot()}
+                onChange={(e) => updateLayer(fShape.id, { frameClip: { ...fc, panY: Number(e.target.value) / 100 } })}
+                onPointerUp={() => commitGestureSnapshot('Pan Y da foto encaixada')}
+                className="w-full h-1.5 accent-[#FFCC00] cursor-pointer"
+              />
+            </label>
+          </div>
+        );
+      })()}
+
+      {/* Seletor de Foto do Cofre para Encaixar na Forma */}
+      <StudioVaultBrowserModal
+        isOpen={Boolean(vaultTargetShapeId)}
+        onClose={() => setVaultTargetShapeId(null)}
+        onUploadClick={() => setVaultTargetShapeId(null)}
+        scope={scope}
+        orgSlug={isPersonalScope ? undefined : (orgSlug || tokens.themeId)}
+        organizationId={isPersonalScope ? undefined : (organizationId || undefined)}
+        orgDisplayName={isPersonalScope ? 'Cofre Pessoal' : (tokens.displayName || tokens.themeId?.toUpperCase() || 'Org')}
+        onSelect={(item: VaultBrowserSelectedItem) => {
+          if (vaultTargetShapeId) {
+            commitHistorySnapshot(slides, 'Encaixar foto na forma');
+            updateLayer(vaultTargetShapeId, {
+              frameClip: {
+                src: item.streamUrl,
+                resolvedUrl: item.streamUrl,
+                zoom: 1,
+                panX: 0,
+                panY: 0,
+              },
+            });
+          }
+          setVaultTargetShapeId(null);
+        }}
+      />
+      {/* Pílula flutuante de navegação de telas ACIMA do canvas (topo central) */}
+      <div ref={slideMenuRef} data-stage-ui="true" className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center pointer-events-auto">
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setSlideMenuOpen((v) => !v)}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface/95 border border-border-subtle shadow-md backdrop-blur-md text-xs font-bold text-fg hover:bg-elevated cursor-pointer"
+          >
+            <span>
+              {Math.max(1, slides.findIndex((s) => s.id === activeSlide.id) + 1)} / {slides.length}
+            </span>
+            <span className="material-symbols-outlined text-[14px] text-fg-muted">
+              {slideMenuOpen ? 'expand_less' : 'expand_more'}
+            </span>
+          </button>
+          {slideMenuOpen && (
+            <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-60 rounded-2xl bg-surface border border-border-subtle shadow-2xl p-2 space-y-1 z-40">
+              {slides.map((s, idx) => (
+                <div
+                  key={s.id}
+                  draggable={slides.length > 1}
+                  onDragStart={() => setDragSlideIdx(idx)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (dragSlideIdx !== null && dragSlideIdx !== idx) {
+                      reorderSlides(dragSlideIdx, idx);
+                    }
+                    setDragSlideIdx(null);
+                  }}
+                  onDragEnd={() => setDragSlideIdx(null)}
+                  className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-xl text-xs transition-colors ${
+                    s.id === activeSlide.id ? 'bg-elevated font-bold text-fg' : 'text-fg-muted hover:bg-elevated/60'
+                  } ${dragSlideIdx === idx ? 'opacity-50' : ''}`}
+                >
+                  {slides.length > 1 && (
+                    <span className="material-symbols-outlined text-[13px] text-fg-muted cursor-grab shrink-0">
+                      drag_indicator
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSlideId(s.id);
+                      setSlideMenuOpen(false);
+                    }}
+                    className="flex-1 text-left truncate cursor-pointer"
+                  >
+                    Tela {idx + 1}
+                  </button>
+                  {idx > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => reorderSlides(idx, idx - 1)}
+                      title="Mover para cima"
+                      className="p-0.5 rounded hover:bg-app text-fg-muted hover:text-fg cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[13px]">arrow_upward</span>
+                    </button>
+                  )}
+                  {idx < slides.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => reorderSlides(idx, idx + 1)}
+                      title="Mover para baixo"
+                      className="p-0.5 rounded hover:bg-app text-fg-muted hover:text-fg cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[13px]">arrow_downward</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => duplicateSlide(s.id)}
+                    title="Duplicar tela"
+                    className="p-1 rounded-lg hover:bg-app text-fg-muted hover:text-fg cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">content_copy</span>
+                  </button>
+                  {slides.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeSlide(s.id)}
+                      title="Excluir tela"
+                      className="p-1 rounded-lg hover:bg-red-500/15 text-fg-muted hover:text-red-500 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">delete</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+              {(resolvedFormat.maxSlides === null || slides.length < resolvedFormat.maxSlides) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    addSlide();
+                    setSlideMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl border border-dashed border-border-subtle text-xs font-semibold text-fg hover:bg-elevated cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">add</span>
+                  <span>Nova tela</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Setas laterais ‹ / › + Preview real da tela vizinha / Canvas fantasma + Nova tela (trava composta) */}
+      {viewportZoom <= 1.01 && !isDraggingBody && !resizingHandle && !isRotating && stageSize.height > 0 && (() => {
+        const curIdx = slides.findIndex((s) => s.id === activeSlide.id);
+        const prevSlide = curIdx > 0 ? slides[curIdx - 1] : null;
+        const nextSlide = curIdx >= 0 && curIdx < slides.length - 1 ? slides[curIdx + 1] : null;
+        const canAddMore = resolvedFormat.maxSlides === null || slides.length < resolvedFormat.maxSlides;
+        const rightSideStyle: React.CSSProperties = {
+          left: `calc(50% + ${stageSize.width / 2}px + 14px)`,
+          top: '50%',
+          transform: 'translateY(-50%)',
+          width: stageSize.width,
+          height: stageSize.height,
+        };
+        const leftSideStyle: React.CSSProperties = {
+          right: `calc(50% + ${stageSize.width / 2}px + 14px)`,
+          top: '50%',
+          transform: 'translateY(-50%)',
+          width: stageSize.width,
+          height: stageSize.height,
+        };
+
+        return (
+          <>
+            {prevSlide && (
+              <>
+                <button
+                  type="button"
+                  data-stage-ui="true"
+                  onClick={() => setActiveSlideId(prevSlide.id)}
+                  title={`Tela anterior (Tela ${curIdx})`}
+                  aria-label="Tela anterior"
+                  className="absolute left-2 top-1/2 -translate-y-1/2 z-30 w-8 h-8 rounded-full bg-surface/90 border border-border-subtle shadow-md flex items-center justify-center text-fg hover:bg-elevated cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">chevron_left</span>
+                </button>
+                <button
+                  type="button"
+                  data-stage-ui="true"
+                  onClick={() => setActiveSlideId(prevSlide.id)}
+                  title={`Ir para Tela ${curIdx}`}
+                  style={{ ...leftSideStyle, backgroundColor: prevSlide.backgroundColor || '#07090e' }}
+                  className="hidden sm:flex absolute z-20 rounded-2xl border border-border-subtle opacity-45 hover:opacity-85 overflow-hidden shadow-lg transition-opacity cursor-pointer"
+                >
+                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-surface/90 text-[10px] font-bold text-fg shadow">
+                    Tela {curIdx}
+                  </span>
+                </button>
+              </>
+            )}
+
+            {nextSlide ? (
+              <>
+                <button
+                  type="button"
+                  data-stage-ui="true"
+                  onClick={() => setActiveSlideId(nextSlide.id)}
+                  title={`Próxima tela (Tela ${curIdx + 2})`}
+                  aria-label="Próxima tela"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 z-30 w-8 h-8 rounded-full bg-surface/90 border border-border-subtle shadow-md flex items-center justify-center text-fg hover:bg-elevated cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">chevron_right</span>
+                </button>
+                <button
+                  type="button"
+                  data-stage-ui="true"
+                  onClick={() => setActiveSlideId(nextSlide.id)}
+                  title={`Ir para Tela ${curIdx + 2}`}
+                  style={{ ...rightSideStyle, backgroundColor: nextSlide.backgroundColor || '#07090e' }}
+                  className="hidden sm:flex absolute z-20 rounded-2xl border border-border-subtle opacity-55 hover:opacity-90 overflow-hidden shadow-lg transition-opacity cursor-pointer"
+                >
+                  {nextSlide.layers.slice(0, 6).map((l) => (
+                    <div
+                      key={l.id}
+                      className="pointer-events-none absolute overflow-hidden"
+                      style={{
+                        left: `${l.x * 100}%`,
+                        top: `${l.y * 100}%`,
+                        width: `${l.width * 100}%`,
+                        height: `${l.height * 100}%`,
+                        opacity: l.opacity ?? 1,
+                      }}
+                    >
+                      {l.type === 'text' && (
+                        <span
+                          className="block truncate font-bold"
+                          style={{ color: l.color || '#ffffff', fontSize: Math.max(8, Math.round((l.fontSize || 24) * 0.25)) }}
+                        >
+                          {l.text}
+                        </span>
+                      )}
+                      {l.type === 'shape' && (
+                        <div
+                          className="w-full h-full rounded"
+                          style={{ backgroundColor: l.fillColor || 'rgba(255,255,255,0.2)' }}
+                        />
+                      )}
+                    </div>
+                  ))}
+                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-surface/90 text-[10px] font-bold text-fg shadow">
+                    Tela {curIdx + 2}
+                  </span>
+                </button>
+              </>
+            ) : canAddMore ? (
+              <>
+                <button
+                  type="button"
+                  data-stage-ui="true"
+                  onClick={() => addSlide()}
+                  title="Adicionar nova tela ao carrossel"
+                  aria-label="Nova tela"
+                  className="sm:hidden absolute right-2 top-1/2 -translate-y-1/2 z-30 w-8 h-8 rounded-full bg-surface/95 border border-dashed border-accent-primary shadow-md flex items-center justify-center text-fg hover:bg-elevated cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">add</span>
+                </button>
+                <button
+                  type="button"
+                  data-stage-ui="true"
+                  onClick={() => addSlide()}
+                  title="Adicionar nova tela ao carrossel"
+                  style={rightSideStyle}
+                  className="hidden sm:flex absolute z-20 rounded-2xl border-2 border-dashed border-border-subtle bg-surface/25 hover:bg-surface/55 backdrop-blur-xs flex-col items-center justify-center gap-2 text-fg-muted hover:text-fg transition-all cursor-pointer group"
+                >
+                  <span className="w-11 h-11 rounded-full border border-dashed border-border-subtle bg-surface/80 group-hover:bg-elevated flex items-center justify-center shadow-sm">
+                    <span className="material-symbols-outlined text-[24px]">add</span>
+                  </span>
+                  <span className="text-xs font-bold">Nova tela</span>
+                </button>
+              </>
+            ) : null}
+          </>
+        );
+      })()}
     </div>
   );
 }

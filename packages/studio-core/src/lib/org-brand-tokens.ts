@@ -190,3 +190,51 @@ export function resolvePersonalStudioTokens(
   };
 }
 
+export interface OrgQuickSwatch {
+  hex: string;
+  label: string;
+}
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+/**
+ * Fonte única de verdade para swatches de "Cor Rápida" a partir da IDV ativa.
+ * Inclui #FFFFFF e #000000 ao final sem duplicar.
+ */
+export function getOrgQuickSwatches(tokens?: OrgBrandTokens | null): OrgQuickSwatch[] {
+  const seen = new Set<string>();
+  const result: OrgQuickSwatch[] = [];
+
+  const pushColor = (rawHex: string | undefined, label: string, allowBW = false) => {
+    if (!rawHex || !HEX_COLOR_RE.test(rawHex.trim())) return;
+    const hex = rawHex.trim().toUpperCase();
+    if (!allowBW && (hex === '#FFFFFF' || hex === '#000000')) return;
+    if (seen.has(hex)) return;
+    seen.add(hex);
+    result.push({ hex, label });
+  };
+
+  if (tokens) {
+    pushColor(tokens.primaryColor, `Primária (${tokens.displayName})`);
+    pushColor(tokens.secondaryColor, `Secundária (${tokens.displayName})`);
+    pushColor(tokens.tertiaryColor, `Terciária (${tokens.displayName})`);
+    pushColor(tokens.containerColor, `Container (${tokens.displayName})`);
+    if (Array.isArray(tokens.accents)) {
+      tokens.accents.forEach((acc, i) => {
+        pushColor(acc, `IDV ${i + 1} (${tokens.displayName})`);
+      });
+    }
+  } else {
+    pushColor('#FF1E56', 'Vermelho Show');
+    pushColor('#00D4FF', 'Azul Show');
+    pushColor('#00FF66', 'Verde Show');
+    pushColor('#FFE600', 'Amarelo Show');
+  }
+
+  pushColor('#FFFFFF', 'Branco', true);
+  pushColor('#000000', 'Preto', true);
+
+  return result;
+}
+
+

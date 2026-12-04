@@ -4,6 +4,7 @@
 import React, { useState, useEffect } from 'react';
 import { useStudio } from './StudioContext';
 import { useOrganizationBrand } from './OrganizationBrandProvider';
+import { getOrgQuickSwatches } from '../lib/org-brand-tokens';
 import { getHarmonies, applyPaletteStyle, getContrastRatio, searchPaletteByKeyword } from '../lib/color-harmony';
 import { StudioHelpTooltip } from './StudioHelpTooltip';
 import type { StudioDrawingLayer } from './types';
@@ -111,9 +112,7 @@ export function StudioPaletteCenter({ onPickColor }: { onPickColor?: () => void 
   const isAaa = Number(contrastWhite) >= 7.0;
   const isAa = Number(contrastWhite) >= 4.5;
 
-  const officialSwatches = Array.from(
-    new Set([tokens.primaryColor, tokens.secondaryColor, tokens.tertiaryColor, tokens.containerColor, '#FFFFFF', '#07090E'].filter(Boolean))
-  );
+  const officialSwatches = getOrgQuickSwatches(tokens);
 
   return (
     <div className="space-y-2.5 p-2.5 rounded-2xl bg-surface-hover/40 border border-border-subtle text-xs">
@@ -217,14 +216,14 @@ export function StudioPaletteCenter({ onPickColor }: { onPickColor?: () => void 
         <span className="text-[9px] font-black uppercase tracking-wider text-fg-muted shrink-0 mr-1">
           IDV:
         </span>
-        {officialSwatches.map((c, i) => (
+        {officialSwatches.map((s, i) => (
           <button
-            key={i}
+            key={`${s.hex}-${i}`}
             type="button"
-            onClick={() => handleApplyColor(c)}
+            onClick={() => handleApplyColor(s.hex)}
             className="w-6 h-6 rounded-full border border-white/25 hover:scale-110 transition-transform cursor-pointer shrink-0"
-            style={{ backgroundColor: c }}
-            title={`Aplicar cor IDV ${c}`}
+            style={{ backgroundColor: s.hex }}
+            title={`${s.label} (${s.hex})`}
           />
         ))}
       </div>

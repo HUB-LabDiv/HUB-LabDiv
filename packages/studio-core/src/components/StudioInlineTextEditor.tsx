@@ -95,6 +95,7 @@ export function StudioInlineTextEditor({
       fontSize: 22,
       align: 'center',
       customColorOverride: '#ffffff',
+      tricolorAuto: Boolean(layer.tricolorAuto),
     });
   }, [hasMath, layer.text, layer.textKind, tokens]);
 

@@ -19,6 +19,7 @@ import {
   StudioGraphicPanels,
   type StudioGraphicPanelTab,
 } from './StudioGraphicPanels';
+import { useStudioKeyboard } from '../hooks/useStudioKeyboard';
 
 export interface StudioGraphicExportResult {
   format: 'svg' | 'pdf' | 'png';
@@ -42,12 +43,6 @@ interface EditorPage {
   id: string;
   label: string;
   scene: StudioVectorScene;
-}
-
-function isTypingElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
 }
 
 function cloneNodesWithNewIds(nodes: VectorNode[], offsetPx = 24): VectorNode[] {
@@ -187,71 +182,67 @@ export function StudioGraphicEditor({
     setSelectedIds([]);
   }, [readOnly, selectedIds, engine, scene, applySceneUpdate]);
 
-  // Global editor shortcuts: Ctrl+G, Ctrl+Shift+G, Ctrl+D, Delete, Ctrl+Z/Y
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isTypingElement(e.target)) return;
-      const mod = e.ctrlKey || e.metaKey;
+  const prevToolBeforeSpaceRef = useRef<StudioArtboardTool>('select');
 
-      if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) {
-          handleRedo();
-        } else {
-          handleUndo();
-        }
-        return;
+  // Atalhos centralizados padrão Adobe reaproveitados no Editor Gráfico
+  useStudioKeyboard({
+    selectedLayer: null,
+    hasSelection: selectedIds.length > 0,
+    isSelectedLocked: readOnly,
+    nudgeStepPx: { x: 1, y: 1 },
+    onUndo: handleUndo,
+    onRedo: handleRedo,
+    onDeleteLayer: () => handleDeleteSelected(),
+    onDuplicateLayer: () => handleDuplicateSelected(),
+    onMoveLayer: (_id, dx, dy) => {
+      if (readOnly || selectedIds.length === 0) return;
+      let next = scene;
+      for (const id of selectedIds) {
+        const node = scene.nodes.find((n) => n.id === id);
+        if (node) next = engine.updateNode(next, id, { x: node.x + dx, y: node.y + dy });
       }
-
-      if (mod && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        handleRedo();
-        return;
+      applySceneUpdate(next, { commit: true });
+    },
+    onReorderLayer: (up) => {
+      if (readOnly || selectedIds.length !== 1) return;
+      const id = selectedIds[0];
+      const idx = scene.nodes.findIndex((n) => n.id === id);
+      if (idx === -1) return;
+      const nextIdx = up ? Math.min(scene.nodes.length - 1, idx + 1) : Math.max(0, idx - 1);
+      if (nextIdx === idx) return;
+      const nextNodes = [...scene.nodes];
+      const [moved] = nextNodes.splice(idx, 1);
+      nextNodes.splice(nextIdx, 0, moved);
+      applySceneUpdate({ ...scene, nodes: nextNodes }, { commit: true });
+    },
+    onSaveDraft: () => {},
+    onClearSelection: () => setSelectedIds([]),
+    onSelectAll: () => {
+      setSelectedIds(scene.nodes.filter((n) => !n.locked).map((n) => n.id));
+    },
+    onGroupSelected: () => {
+      if (readOnly || selectedIds.length < 2) return;
+      applySceneUpdate(engine.groupNodes(scene, selectedIds), { commit: true });
+    },
+    onUngroupSelected: () => {
+      if (readOnly) return;
+      const firstWithGroup = scene.nodes.find((n) => selectedIds.includes(n.id) && n.groupId);
+      if (firstWithGroup?.groupId) {
+        applySceneUpdate(engine.ungroupNodes(scene, firstWithGroup.groupId), { commit: true });
       }
-
-      if (mod && e.key.toLowerCase() === 'g') {
-        e.preventDefault();
-        if (readOnly) return;
-        if (e.shiftKey) {
-          const firstWithGroup = scene.nodes.find(
-            (n) => selectedIds.includes(n.id) && n.groupId
-          );
-          if (firstWithGroup?.groupId) {
-            applySceneUpdate(engine.ungroupNodes(scene, firstWithGroup.groupId), { commit: true });
-          }
-        } else if (selectedIds.length >= 2) {
-          applySceneUpdate(engine.groupNodes(scene, selectedIds), { commit: true });
-        }
-        return;
-      }
-
-      if (mod && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        handleDuplicateSelected();
-        return;
-      }
-
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedIds.length > 0) {
-          e.preventDefault();
-          handleDeleteSelected();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    handleUndo,
-    handleRedo,
-    readOnly,
-    scene,
-    selectedIds,
-    applySceneUpdate,
-    engine,
-    handleDuplicateSelected,
-    handleDeleteSelected,
-  ]);
+    },
+    onSelectToolV: () => setTool('select'),
+    onSelectToolHand: () => setTool((prev) => (prev === 'hand' ? 'select' : 'hand')),
+    onToggleBrush: () => setTool((prev) => (prev === 'pen' ? 'select' : 'pen')),
+    onToggleEyedropper: () => setTool((prev) => (prev === 'eyedropper' ? 'select' : 'eyedropper')),
+    onTempHandStart: () => {
+      prevToolBeforeSpaceRef.current = tool;
+      setTool('hand');
+    },
+    onTempHandEnd: () => {
+      setTool(prevToolBeforeSpaceRef.current);
+    },
+  });
 
   // Eyedropper callback applies color to selected nodes fill
   const handleColorPicked = useCallback(

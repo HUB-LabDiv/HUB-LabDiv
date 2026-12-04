@@ -5,18 +5,20 @@ import React, { useState } from 'react';
 import { useStudio } from './StudioContext';
 import type { StudioTextLayer, StudioMathLayer } from './types';
 import { useOrganizationBrand } from './OrganizationBrandProvider';
+import { getOrgQuickSwatches } from '../lib/org-brand-tokens';
 import { StudioTextPresetsSection } from './StudioTextPresetsSection';
 import { StudioProColorPicker } from './StudioProColorPicker';
 import { StudioLiveSlider } from './StudioLiveSlider';
 import { StudioHelpTooltip } from './StudioHelpTooltip';
 
-type TextSubTab = 'content' | 'typography' | 'style' | 'spacing';
+type TextSubTab = 'content' | 'typography' | 'style' | 'spacing' | 'formulas';
 
 const TEXT_SUBTABS: { id: TextSubTab; label: string; icon: string; helpKey: string }[] = [
-  { id: 'content', label: 'Conteúdo', icon: 'edit_note', helpKey: 'text.content' },
-  { id: 'typography', label: 'Tipografia', icon: 'text_fields', helpKey: 'text.typography' },
+  { id: 'content', label: 'Texto', icon: 'edit_note', helpKey: 'text.content' },
+  { id: 'typography', label: 'Fonte', icon: 'text_fields', helpKey: 'text.typography' },
   { id: 'style', label: 'Estilo', icon: 'palette', helpKey: 'text.style' },
   { id: 'spacing', label: 'Espaço', icon: 'format_line_spacing', helpKey: 'text.spacing' },
+  { id: 'formulas', label: 'Fórmulas', icon: 'functions', helpKey: 'text.latexPresets' },
 ];
 
 const EVENT_VARIABLES = ['DATA', 'HORARIO', 'LOCAL', 'PALESTRANTE'];
@@ -88,11 +90,13 @@ const PHYSICS_EQUATIONS: { label: string; latex: string }[] = [
 
 export function StudioTextPanel() {
   const {
+    slides,
     activeSlide,
     selectedLayerId,
     addLayer,
     updateLayer,
     removeLayer,
+    commitHistorySnapshot,
     fillEventPlaceholders,
     addSlide,
     editingTextLayerId,
@@ -104,6 +108,15 @@ export function StudioTextPanel() {
   const [subTab, setSubTab] = useState<TextSubTab>('content');
   const [autoSplit, setAutoSplit] = useState(false);
   const [colorPickerTarget, setColorPickerTarget] = useState<'font' | 'pill' | 'shadow' | null>(null);
+
+  const idvSwatches =
+    tokens.accents.length >= 3
+      ? tokens.accents.slice(0, 3)
+      : [
+          tokens.primaryColor || '#ff1e1e',
+          tokens.secondaryColor || '#0066ff',
+          tokens.tertiaryColor || '#00ff44',
+        ];
 
   const textLayers = activeSlide.layers.filter((l) => l.type === 'text') as StudioTextLayer[];
   const mathLayers = activeSlide.layers.filter((l) => l.type === 'math') as StudioMathLayer[];
@@ -169,6 +182,61 @@ export function StudioTextPanel() {
 
   const activeSubMeta = TEXT_SUBTABS.find((t) => t.id === subTab)!;
   const preventFocusLoss = (e: React.SyntheticEvent) => e.preventDefault();
+
+  const handleToggleIdvTricolor = () => {
+    if (!selectedTextLayer) return;
+    commitHistorySnapshot(slides, 'Alternar IDV do Show');
+    updateLayer(selectedTextLayer.id, { tricolorAuto: !selectedTextLayer.tricolorAuto });
+  };
+
+  const handleApplyColorTag = (tag: 'r' | 'b' | 'g') => {
+    if (!selectedTextLayer) return;
+    commitHistorySnapshot(slides, `Aplicar cor IDV [${tag}]`);
+    const el = textEditorRef.current;
+    const currentText = selectedTextLayer.text || '';
+    const start = el ? el.selectionStart ?? currentText.length : currentText.length;
+    const end = el ? el.selectionEnd ?? currentText.length : currentText.length;
+
+    if (el && start < end) {
+      const selected = currentText.slice(start, end);
+      const unwrapped = selected.replace(/^\[(?:r|b|g|y|c|p|w):([\s\S]*)\]$/, '$1');
+      const wrapped = `[${tag}:${unwrapped}]`;
+      const nextText = currentText.slice(0, start) + wrapped + currentText.slice(end);
+      updateLayer(selectedTextLayer.id, { text: nextText });
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start, start + wrapped.length);
+      });
+      return;
+    }
+
+    insertTextSnippet(`[${tag}:`, ']', 'destaque');
+  };
+
+  const handleClearColorTags = () => {
+    if (!selectedTextLayer) return;
+    commitHistorySnapshot(slides, 'Limpar cores do texto');
+    const el = textEditorRef.current;
+    const currentText = selectedTextLayer.text || '';
+    const start = el ? el.selectionStart ?? 0 : 0;
+    const end = el ? el.selectionEnd ?? 0 : 0;
+    const tagRegex = /\[(?:r|b|g|y|c|p|w):([^\]]*)\]/g;
+
+    if (el && start < end) {
+      const selected = currentText.slice(start, end);
+      const cleaned = selected.replace(tagRegex, '$1');
+      const nextText = currentText.slice(0, start) + cleaned + currentText.slice(end);
+      updateLayer(selectedTextLayer.id, { text: nextText });
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start, start + cleaned.length);
+      });
+      return;
+    }
+
+    const cleanedAll = currentText.replace(tagRegex, '$1');
+    updateLayer(selectedTextLayer.id, { text: cleanedAll, tricolorAuto: false });
+  };
 
   return (
     <div className="space-y-3 text-fg">
@@ -267,6 +335,57 @@ export function StudioTextPanel() {
                 ))}
               </div>
 
+              {/* Atalho IDV do Show (Automático + Cores por Trecho) */}
+              <div className="flex items-center justify-between gap-1.5 bg-surface px-2 py-1.5 rounded-xl border border-border-subtle">
+                <button
+                  type="button"
+                  onClick={handleToggleIdvTricolor}
+                  aria-pressed={Boolean(selectedTextLayer.tricolorAuto)}
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    selectedTextLayer.tricolorAuto
+                      ? 'bg-[#FFCC00] text-black shadow-xs'
+                      : 'bg-surface-hover text-fg hover:bg-surface-hover/80 border border-border-subtle'
+                  }`}
+                  title="Distribuir automaticamente as 3 cores da IDV pelas palavras do texto"
+                >
+                  <span className="inline-flex items-center -space-x-0.5">
+                    {idvSwatches.map((hex, idx) => (
+                      <span
+                        key={`${hex}-${idx}`}
+                        className="w-2.5 h-2.5 rounded-full border border-black/30"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                  <span>IDV do Show</span>
+                </button>
+
+                <div className="flex items-center gap-1">
+                  {(['r', 'b', 'g'] as const).map((tag, idx) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onPointerDown={preventFocusLoss}
+                      onMouseDown={preventFocusLoss}
+                      onClick={() => handleApplyColorTag(tag)}
+                      title={`Aplicar cor ${idx + 1} da IDV no trecho selecionado [${tag}:...]`}
+                      className="w-5 h-5 rounded-md border border-border-subtle hover:scale-110 transition-transform cursor-pointer flex items-center justify-center"
+                      style={{ backgroundColor: idvSwatches[idx] }}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    onPointerDown={preventFocusLoss}
+                    onMouseDown={preventFocusLoss}
+                    onClick={handleClearColorTags}
+                    title="Limpar cores do trecho selecionado (ou do texto todo)"
+                    className="px-1.5 h-5 rounded-md bg-surface-hover border border-border-subtle hover:border-red-400 text-[10px] text-fg-muted hover:text-fg cursor-pointer flex items-center justify-center"
+                  >
+                    <span className="material-symbols-outlined text-[13px]">format_color_reset</span>
+                  </button>
+                </div>
+              </div>
+
               <textarea
                 ref={editingTextLayerId ? undefined : textEditorRef}
                 rows={3}
@@ -276,55 +395,29 @@ export function StudioTextPanel() {
                 placeholder="Digite texto, **Markdown** ou $LaTeX$..."
               />
 
-              {/* Bloco 1: Atalhos Manuais (cursor posicionado dentro, preservando foco) */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
-                  <span>1. Atalhos Manuais</span>
-                  <StudioHelpTooltip helpKey="text.manualShortcuts" />
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {MANUAL_SHORTCUTS.map((sc) => (
-                    <button
-                      key={sc.label}
-                      type="button"
-                      title={sc.title}
-                      onPointerDown={preventFocusLoss}
-                      onMouseDown={preventFocusLoss}
-                      onClick={() => insertTextSnippet(sc.prefix, sc.suffix, '')}
-                      className="px-2 py-0.5 rounded bg-surface border border-border-subtle hover:border-[#FFCC00] text-[10px] font-mono font-bold text-fg cursor-pointer"
-                    >
-                      {sc.label}
-                    </button>
-                  ))}
-                </div>
+              {/* Placeholders Dinâmicos */}
+              <div className="flex flex-wrap gap-1 pt-1 border-t border-border-subtle">
+                {EVENT_VARIABLES.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onPointerDown={preventFocusLoss}
+                    onMouseDown={preventFocusLoss}
+                    onClick={() => insertTextSnippet(`{${v}}`, '', '')}
+                    className="px-2 py-0.5 rounded bg-surface border border-border-subtle text-fg-muted text-[10px] font-mono hover:text-fg cursor-pointer"
+                  >
+                    +{`{${v}}`}
+                  </button>
+                ))}
               </div>
+            </div>
+          )}
 
-              {/* Bloco 2: Comandos Markdown & Tags IDV */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
-                  <span>2. Comandos Markdown</span>
-                  <StudioHelpTooltip helpKey="text.markdown" />
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {MARKDOWN_COMMANDS.map((cmd) => (
-                    <button
-                      key={cmd.label}
-                      type="button"
-                      onPointerDown={preventFocusLoss}
-                      onMouseDown={preventFocusLoss}
-                      onClick={() => insertTextSnippet(cmd.prefix || '', cmd.suffix || '', cmd.placeholder || '', cmd.linePrefix)}
-                      className="px-2 py-0.5 rounded bg-surface-hover border border-border-subtle hover:border-[#FFCC00] text-[10px] font-semibold text-fg-secondary hover:text-fg cursor-pointer"
-                    >
-                      {cmd.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Bloco 3: Equações LaTeX & Física */}
+          {subTab === 'formulas' && (
+            <div className="space-y-2">
               <div className="space-y-1.5">
                 <span className="text-[10px] font-black uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
-                  <span>3. Equações LaTeX & Física</span>
+                  <span>Equações LaTeX & Física</span>
                   <StudioHelpTooltip helpKey="text.latexPresets" />
                 </span>
                 <div className="flex flex-wrap gap-1">
@@ -355,22 +448,6 @@ export function StudioTextPanel() {
                     </button>
                   ))}
                 </div>
-              </div>
-
-              {/* Placeholders Dinâmicos */}
-              <div className="flex flex-wrap gap-1 pt-1 border-t border-border-subtle">
-                {EVENT_VARIABLES.map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onPointerDown={preventFocusLoss}
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => insertTextSnippet(`{${v}}`, '', '')}
-                    className="px-2 py-0.5 rounded bg-surface border border-border-subtle text-fg-muted text-[10px] font-mono hover:text-fg cursor-pointer"
-                  >
-                    +{`{${v}}`}
-                  </button>
-                ))}
               </div>
             </div>
           )}
@@ -458,6 +535,63 @@ export function StudioTextPanel() {
 
           {subTab === 'style' && (
             <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-surface border border-border-subtle">
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center -space-x-0.5">
+                    {idvSwatches.map((hex, idx) => (
+                      <span
+                        key={`${hex}-style-${idx}`}
+                        className="w-2.5 h-2.5 rounded-full border border-black/30"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                  <span className="text-[10px] font-bold text-fg">IDV do Show (Tricolor)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleIdvTricolor}
+                  aria-pressed={Boolean(selectedTextLayer.tricolorAuto)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
+                    selectedTextLayer.tricolorAuto
+                      ? 'bg-[#FFCC00] text-black shadow-xs'
+                      : 'bg-surface-hover text-fg-muted hover:text-fg border border-border-subtle'
+                  }`}
+                >
+                  {selectedTextLayer.tricolorAuto ? 'Ativo' : 'Ativar'}
+                </button>
+              </div>
+              {/* Cor Rápida 100% IDV + Seletor livre */}
+              <div className="p-2 rounded-xl bg-surface border border-border-subtle space-y-1.5">
+                <span className="text-[10px] font-bold text-fg-secondary block">Cor Rápida (IDV)</span>
+                <div className="flex items-center gap-1 flex-wrap">
+                  {getOrgQuickSwatches(tokens).map((s) => (
+                    <button
+                      key={s.hex}
+                      type="button"
+                      title={`${s.label} (${s.hex})`}
+                      onClick={() => updateLayer(selectedTextLayer.id, { color: s.hex })}
+                      className={`w-5 h-5 rounded-md border cursor-pointer ${
+                        (selectedTextLayer.color || '').toLowerCase() === s.hex.toLowerCase()
+                          ? 'ring-2 ring-[#FFCC00] border-black'
+                          : 'border-white/25'
+                      }`}
+                      style={{ backgroundColor: s.hex }}
+                    />
+                  ))}
+                  <label
+                    title="Seletor livre"
+                    className="w-5 h-5 rounded-md border border-border-subtle bg-surface-hover flex items-center justify-center cursor-pointer overflow-hidden"
+                  >
+                    <input
+                      type="color"
+                      value={selectedTextLayer.color || '#ffffff'}
+                      onChange={(e) => updateLayer(selectedTextLayer.id, { color: e.target.value })}
+                      className="w-6 h-6 border-0 p-0 cursor-pointer bg-transparent"
+                    />
+                  </label>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setColorPickerTarget((t) => (t === 'font' ? null : 'font'))}

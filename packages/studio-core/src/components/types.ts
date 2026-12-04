@@ -168,6 +168,39 @@ export interface StudioVaultRef {
   relativePath: string;
 }
 
+export type StudioMaskOperation = 'add' | 'subtract' | 'intersect';
+
+export type StudioMaskSourceKind =
+  | 'subject'
+  | 'background'
+  | 'brush'
+  | 'smart-brush'
+  | 'linear-gradient'
+  | 'radial-gradient';
+
+export interface StudioMaskItem {
+  id: string;
+  name: string;
+  kind: StudioMaskSourceKind;
+  operation: StudioMaskOperation;
+  visible: boolean;
+  inverted: boolean;
+  feather?: number; // 0..80
+  angle?: number; // 0..360 (linear-gradient)
+  position?: number; // 10..90 (linear/radial-gradient)
+  /** ID do asset de máscara raster (usado para cache IDB e referência leve) */
+  assetId?: string;
+  /** Caminho relativo no Cofre (nunca Base64 gigante no JSON persistido) */
+  vaultRelativePath?: string;
+  vaultRef?: StudioVaultRef;
+  /** URL hidratada em runtime (não persiste) */
+  resolvedUrl?: string;
+  /** Miniatura leve <= 48px para listagem na pilha */
+  thumbnailUrl?: string;
+  /** Fallback efêmero local quando edge estiver offline */
+  localMaskDataUrl?: string;
+}
+
 export interface StudioMaskPresetConfig {
   shape: 'none' | 'circle' | 'oval' | 'rounded' | 'hexagon' | 'star' | 'arch' | 'linear-fade' | 'radial-fade';
   feather: number; // 0..80
@@ -192,6 +225,7 @@ export interface StudioImageLayer extends StudioLayerBase {
   offsetX?: number;
   offsetY?: number;
   maskPreset?: StudioMaskPresetConfig;
+  masks?: StudioMaskItem[];
   vaultRelativePath?: string;
   vaultRef?: StudioVaultRef;
 }
@@ -209,6 +243,7 @@ export interface StudioTextLayer extends StudioLayerBase {
   letterSpacing: number;
   textKind?: 'title' | 'subtitle' | 'body' | 'label' | 'callout';
   uppercase?: boolean;
+  tricolorAuto?: boolean;
   pillBgColor?: string;
   pillBgOpacity?: number; // 0..100
   strokeColor?: string;
@@ -217,18 +252,47 @@ export interface StudioTextLayer extends StudioLayerBase {
   shadowBlur?: number;
   shadowOffsetX?: number;
   shadowOffsetY?: number;
+  /** ID da forma/card pai quando este texto foi encaixado dentro dela */
+  containerShapeId?: string;
+  /** Padding interno em px canônicos quando encaixado em uma forma/card */
+  containerPadding?: number;
 }
 
 export type StudioShapeType =
   | 'rectangle'
+  | 'pill'
   | 'circle'
+  | 'ring'
   | 'line'
+  | 'divider'
   | 'triangle'
   | 'hexagon'
   | 'callout'
+  | 'speech-bubble'
+  | 'whiteboard-card'
+  | 'board'
   | 'arrow'
+  | 'arrow-thin'
+  | 'arrow-thick'
+  | 'arrow-round'
+  | 'arrow-dashed'
   | 'arrow-curved'
   | 'arrow-double'
+  | 'ig-like'
+  | 'ig-like-filled'
+  | 'ig-comment'
+  | 'ig-send'
+  | 'ig-save'
+  | 'ig-bar'
+  | 'carousel-chevron'
+  | 'carousel-pill'
+  | 'carousel-swipe'
+  | 'carousel-double'
+  | 'carousel-dots'
+  | 'highlighter-stroke'
+  | 'badge-sparkle'
+  | 'badge-check'
+  | 'badge-alert'
   | 'science-atom'
   | 'science-wave'
   | 'science-lens'
@@ -242,6 +306,15 @@ export interface StudioShapeLayer extends StudioLayerBase {
   strokeColor?: string;
   strokeWidth?: number;
   borderRadius?: number;
+  /** Cores de gradiente linear na borda (ex.: Lousa Branca tricolor Vermelho -> Azul -> Verde) */
+  borderGradient?: string[];
+  /** Variante procedural do elemento Quadro ('blackboard' | 'whiteboard') */
+  boardVariant?: 'blackboard' | 'whiteboard';
+  /** Brilho/sombra externa sutil (especialmente útil em cards Lousa Branca sobre fundo escuro) */
+  shadowBlur?: number;
+  shadowColor?: string;
+  /** ID do texto encaixado dentro desta forma/card */
+  attachedTextId?: string;
   tailDirection?: 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
   frameClip?: {
     src: string;
@@ -349,10 +422,14 @@ export interface StudioDraftProjectMeta {
   suggestedSubteamId?: string | null;
 }
 
+export type StudioEditorType = 'imagem' | 'grafica' | 'video';
+
 export interface StudioDraft {
   id: string;
   dbId?: string;
-  slotIndex: 1 | 2 | 3;
+  draftId?: string;
+  slotIndex: number;
+  editorType?: StudioEditorType;
   storageKey?: string;
   scopeKey?: string;
   scope?: 'personal' | 'org';
@@ -360,11 +437,31 @@ export interface StudioDraft {
   draftKind?: StudioDraftKind;
   projectMeta?: StudioDraftProjectMeta;
   title: string;
+  isCustomTitle?: boolean;
+  draftStatus?: 'draft' | 'published';
   aspectRatio: AspectRatioKey;
   updatedAt: string;
   slides: StudioSlide[];
   thumbnailDataUrl?: string;
   unreadFeedbackCount?: number;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  authorUserId?: string;
+  authorName?: string;
+  authorAvatarUrl?: string | null;
+}
+
+export interface StudioVersionSummary {
+  id: string;
+  projectId: string;
+  editorType: StudioEditorType;
+  scopeKey: string;
+  title: string;
+  aspectRatio: AspectRatioKey;
+  slidesCount: number;
+  createdAt: string;
+  label?: string;
+  source?: 'manual' | 'autosave' | 'restore';
 }
 
 export interface StudioTemplate {

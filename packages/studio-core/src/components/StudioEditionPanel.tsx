@@ -167,6 +167,10 @@ export function StudioEditionPanel() {
     applyFiltersToAllSlides,
     centerLayerOnStage,
     resetLayerTransform,
+    enterCropMode,
+    applyCrop,
+    cancelCrop,
+    resetCrop,
   } = useStudio();
   const { tokens } = useOrganizationBrand();
 
@@ -394,18 +398,13 @@ export function StudioEditionPanel() {
             {selectedImage && (
               <button
                 type="button"
-                onClick={() =>
-                  updateLayer(selectedImage.id, {
-                    cropRect: {
-                      active: !selectedImage.cropRect?.active,
-                      aspect: selectedImage.cropRect?.aspect || 'free',
-                      x: selectedImage.cropX ?? 0,
-                      y: selectedImage.cropY ?? 0,
-                      width: selectedImage.cropWidth ?? 1,
-                      height: selectedImage.cropHeight ?? 1,
-                    },
-                  })
-                }
+                onClick={() => {
+                  if (selectedImage.cropRect?.active) {
+                    cancelCrop(selectedImage.id);
+                  } else {
+                    enterCropMode(selectedImage.id);
+                  }
+                }}
                 className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer ${
                   selectedImage.cropRect?.active ? 'bg-[#FFCC00] text-black' : 'bg-surface border border-border-subtle'
                 }`}
@@ -485,28 +484,14 @@ export function StudioEditionPanel() {
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!selectedImage.cropRect) return;
-                    updateLayer(selectedImage.id, {
-                      cropX: selectedImage.cropRect.x,
-                      cropY: selectedImage.cropRect.y,
-                      cropWidth: selectedImage.cropRect.width,
-                      cropHeight: selectedImage.cropRect.height,
-                      cropRect: { ...selectedImage.cropRect, active: false },
-                    });
-                  }}
+                  onClick={() => applyCrop(selectedImage.id)}
                   className="flex-1 py-1.5 rounded-xl bg-[#FFCC00] text-black font-bold text-[11px] cursor-pointer"
                 >
                   Aplicar Corte
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    updateLayer(selectedImage.id, {
-                      cropX: 0, cropY: 0, cropWidth: 1, cropHeight: 1,
-                      cropRect: { active: false, aspect: 'free', x: 0, y: 0, width: 1, height: 1 },
-                    })
-                  }
+                  onClick={() => resetCrop(selectedImage.id)}
                   className="px-3 py-1.5 rounded-xl bg-surface border border-border-subtle text-[11px] font-bold cursor-pointer"
                 >
                   Resetar

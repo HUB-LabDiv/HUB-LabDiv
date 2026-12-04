@@ -1,25 +1,40 @@
 // Este programa é um software livre (Licença AGPLv3)
-import type { StudioDraft, StudioImageLayer } from '../components/types';
+import type {
+  StudioDraft,
+  StudioEditorType,
+  StudioImageLayer,
+  StudioVersionSummary,
+} from '../components/types';
 
 const DB_NAME = 'aurtistic_studio_v4';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'draft_slots';
+const VERSIONS_STORE = 'draft_versions';
 
 export interface StudioIdbDeps {
   indexedDB?: IDBFactory;
   fetchFn?: typeof fetch;
 }
 
-type StoredStudioDraft = StudioDraft & { userId?: string };
+type StoredStudioDraft = StudioDraft & { userId?: string; compositeKey?: string };
+
+export interface StoredStudioVersion extends StudioVersionSummary {
+  compositeProjectKey: string;
+  userId?: string;
+  draft: StudioDraft;
+}
 
 export function buildStorageKey(
   scopeKey: string | undefined,
   draftId: number | string,
-  userId?: string | null
+  userId?: string | null,
+  editorType?: StudioEditorType | null
 ): string {
   const cleanScope = (scopeKey || 'personal').trim();
   const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
-  const baseKey = `${cleanScope}:${draftId}`;
+  const baseKey = editorType
+    ? `${cleanScope}:${editorType}:${draftId}`
+    : `${cleanScope}:${draftId}`;
   return cleanUserId ? `u:${cleanUserId}::${baseKey}` : baseKey;
 }
 
@@ -41,6 +56,12 @@ function openDb(idbFactory?: IDBFactory): Promise<IDBDatabase> {
         }
         const store = db.createObjectStore(STORE_NAME, { keyPath: 'storageKey' });
         store.createIndex('by_scope', 'scopeKey', { unique: false });
+      }
+      // Migração v2 -> v3 não-destrutiva: preserva draft_slots e adiciona store isolada de versões
+      if (oldVersion < 3 && !db.objectStoreNames.contains(VERSIONS_STORE)) {
+        const vStore = db.createObjectStore(VERSIONS_STORE, { keyPath: 'id' });
+        vStore.createIndex('by_project', 'compositeProjectKey', { unique: false });
+        vStore.createIndex('by_scope', 'scopeKey', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -76,16 +97,33 @@ export function rehydrateDraft(draft: StudioDraft): StudioDraft {
 export function sanitizeDraftForStorage(draft: StudioDraft): StudioDraft {
   return {
     ...draft,
-    slides: draft.slides.map((s) => ({
+    slides: (Array.isArray(draft.slides) ? draft.slides : []).map((s) => ({
       ...s,
-      layers: s.layers.map((l) => {
+      layers: (Array.isArray(s.layers) ? s.layers : []).map((l) => {
         if (l.type === 'image') {
           const img = l as StudioImageLayer;
+          const cleanMasks = Array.isArray(img.masks)
+            ? img.masks.map((m) => {
+                if (m.vaultRelativePath || m.assetId) {
+                  return {
+                    ...m,
+                    resolvedUrl: undefined,
+                    localMaskDataUrl: m.vaultRelativePath ? undefined : m.localMaskDataUrl,
+                  };
+                }
+                return { ...m, resolvedUrl: undefined };
+              })
+            : undefined;
           const rel = img.vaultRef?.relativePath || img.vaultRelativePath;
-          // Apenas camadas com referência do cofre têm URLs temporárias (?ticket=/blob:) limpas;
-          // uploads locais (sem vaultRef/vaultRelativePath) são preservados intactos.
           if (rel && (img.src.startsWith('blob:') || img.src.includes('ticket='))) {
-            return { ...img, vaultRelativePath: rel, src: rel, resolvedUrl: undefined };
+            return { ...img, vaultRelativePath: rel, src: rel, resolvedUrl: undefined, masks: cleanMasks };
+          }
+          // Nunca persistir blob: efêmera sem referência do Cofre (quebra após reload)
+          if (img.src.startsWith('blob:')) {
+            return { ...img, src: rel || '', resolvedUrl: undefined, masks: cleanMasks };
+          }
+          if (cleanMasks) {
+            return { ...img, masks: cleanMasks };
           }
         }
         return l;
@@ -131,10 +169,12 @@ export async function saveDraftToIdb(
     const db = await openDb(deps?.indexedDB);
     const effectiveScope = (scopeKey || draft.scopeKey || 'personal').trim();
     const effectiveUserId = resolveEffectiveUserId(userId, draft as StoredStudioDraft, effectiveScope);
+    const effectiveEditorType = draft.editorType || undefined;
+    const effectiveEntityId = draft.draftId || draft.id || draft.slotIndex;
     const storageKey =
-      typeof userId === 'string' && userId.trim()
-        ? buildStorageKey(effectiveScope, draft.slotIndex, effectiveUserId)
-        : draft.storageKey || buildStorageKey(effectiveScope, draft.slotIndex, effectiveUserId || undefined);
+      draft.storageKey && (!effectiveUserId || draft.storageKey.startsWith(`u:${effectiveUserId}::`))
+        ? draft.storageKey
+        : buildStorageKey(effectiveScope, effectiveEntityId, effectiveUserId || undefined, effectiveEditorType);
     const sanitized: StoredStudioDraft = {
       ...sanitizeDraftForStorage(draft),
       storageKey,
@@ -153,15 +193,66 @@ export async function saveDraftToIdb(
   }
 }
 
+export async function saveVersionToIdb(
+  version: StoredStudioVersion,
+  deps?: StudioIdbDeps
+): Promise<void> {
+  try {
+    const db = await openDb(deps?.indexedDB);
+    const sanitized: StoredStudioVersion = {
+      ...version,
+      draft: sanitizeDraftForStorage(version.draft),
+    };
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(VERSIONS_STORE, 'readwrite');
+      const store = tx.objectStore(VERSIONS_STORE);
+      const req = store.put(sanitized);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('[StudioIDB] Falha ao salvar versão no IndexedDB:', err);
+  }
+}
+
+export async function listVersionsFromIdb(
+  compositeProjectKey: string,
+  userId?: string | null,
+  deps?: StudioIdbDeps
+): Promise<StoredStudioVersion[]> {
+  try {
+    const db = await openDb(deps?.indexedDB);
+    const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(VERSIONS_STORE, 'readonly');
+      const store = tx.objectStore(VERSIONS_STORE);
+      const idx = store.index('by_project');
+      const req = idx.getAll(compositeProjectKey);
+      req.onsuccess = () => {
+        let rows = (req.result as StoredStudioVersion[]) || [];
+        rows = rows.filter((r) => r.compositeProjectKey === compositeProjectKey);
+        if (cleanUserId) {
+          rows = rows.filter((r) => !r.userId || r.userId === cleanUserId);
+        }
+        rows.sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+        resolve(rows);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function getDraftFromIdb(
-  slotIndex: 1 | 2 | 3,
+  slotOrDraftId: number | string,
   scopeKey?: string,
   userId?: string | null,
   deps?: StudioIdbDeps
 ): Promise<StudioDraft | null> {
   try {
     const db = await openDb(deps?.indexedDB);
-    const key = buildStorageKey(scopeKey, slotIndex, userId);
+    const key = buildStorageKey(scopeKey, slotOrDraftId, userId);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
@@ -198,7 +289,11 @@ export async function getAllDraftsFromIdb(
           if (cleanUserId) {
             arr = arr.filter((d) => matchesDraftUser(d, cleanUserId));
           }
-          resolve(arr.map(rehydrateDraft).sort((a, b) => a.slotIndex - b.slotIndex));
+          resolve(
+            arr
+              .map(rehydrateDraft)
+              .sort((a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0))
+          );
         };
         req.onerror = () => reject(req.error);
       } else {
@@ -211,7 +306,11 @@ export async function getAllDraftsFromIdb(
           if (cleanUserId) {
             arr = arr.filter((d) => matchesDraftUser(d, cleanUserId));
           }
-          resolve(arr.map(rehydrateDraft).sort((a, b) => a.slotIndex - b.slotIndex));
+          resolve(
+            arr
+              .map(rehydrateDraft)
+              .sort((a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0))
+          );
         };
         req.onerror = () => reject(req.error);
       }
@@ -222,14 +321,15 @@ export async function getAllDraftsFromIdb(
 }
 
 export async function deleteDraftFromIdb(
-  slotIndex: 1 | 2 | 3,
+  slotOrDraftId: number | string,
   scopeKey?: string,
   userId?: string | null,
-  deps?: StudioIdbDeps
+  deps?: StudioIdbDeps,
+  storageKeyOverride?: string
 ): Promise<void> {
   try {
     const db = await openDb(deps?.indexedDB);
-    const key = buildStorageKey(scopeKey, slotIndex, userId);
+    const key = storageKeyOverride || buildStorageKey(scopeKey, slotOrDraftId, userId);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);

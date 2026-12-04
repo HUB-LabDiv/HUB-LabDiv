@@ -24,6 +24,7 @@ export const ORG_DRIVE_PATHS = {
   STUDIO_ROOT: 'studio',
   STUDIO_READY: 'studio/prontos',
   STUDIO_TEMPLATES: 'studio/modelos',
+  STUDIO_DRAFTS: 'studio/rascunhos',
 } as const;
 
 export type OrgDrivePathKey = keyof typeof ORG_DRIVE_PATHS;

@@ -1,12 +1,13 @@
 // Este programa é um software livre (Licença AGPLv3)
 import type {
   StudioSlide, StudioImageLayer, StudioTextLayer, StudioShapeLayer,
-  StudioLogoLayer, StudioMathLayer, StudioLayerFilterConfig, StudioMaskPresetConfig, StudioDrawingLayer
+  StudioLogoLayer, StudioMathLayer, StudioLayerFilterConfig, StudioMaskPresetConfig, StudioMaskItem, StudioDrawingLayer
 } from '../components/types';
 import type { OrgBrandTokens } from './org-brand-tokens';
 import { renderTokenizedRichTextCanvas } from './canvas-tokenized-text';
 import { renderLatexFormula } from './latex-canvas-renderer';
 import { renderDrawingLayer } from './drawing-renderer';
+import { hydrateMaskUrlFromCache } from './smart-segmentation';
 import {
   buildCompositeLut,
   applyCompositeLutToContext,
@@ -62,6 +63,13 @@ export async function preloadSlideAssets(slide: StudioSlide): Promise<void> {
       if (imgLayer.src && imgLayer.src !== effectiveSrc) promises.push(preloadImage(imgLayer.src).catch(() => {}));
       if (imgLayer.fallbackUrl) promises.push(preloadImage(imgLayer.fallbackUrl).catch(() => {}));
       if (imgLayer.maskDataUrl) promises.push(preloadImage(imgLayer.maskDataUrl).catch(() => {}));
+      if (Array.isArray(imgLayer.masks)) {
+        for (const m of imgLayer.masks) {
+          if (!m.visible) continue;
+          const mSrc = m.resolvedUrl || m.localMaskDataUrl;
+          if (mSrc) promises.push(preloadImage(mSrc).catch(() => {}));
+        }
+      }
     } else if (layer.type === 'logo') {
       const logoLayer = layer as StudioLogoLayer;
       const srcUrl = logoLayer.src || (logoLayer.preset === 'org-logo' ? '/labdiv-logo.png' : null);
@@ -207,7 +215,8 @@ function renderImageWithMask(
   const zW = drawW;
   const zH = drawH;
   const f = layer.filters;
-  const selectiveEdit = f?.targetMaskAreaOnly && f?.isCutoutMask === false && maskImg;
+  const visibleMasks = Array.isArray(layer.masks) ? layer.masks.filter((m) => m.visible) : [];
+  const selectiveEdit = f?.targetMaskAreaOnly && f?.isCutoutMask === false && (Boolean(maskImg) || visibleMasks.length > 0);
 
   // Escala reduzida (0.35x) no pointermove contínuo para manter 60 FPS
   const scale = interactive ? 0.35 : 1;
@@ -253,10 +262,11 @@ function renderImageWithMask(
   }
 
   // Dirty Flag / Cache por camada: se assinatura não mudou, reaproveita buffer sem recalcular LUT/blur
+  const masksSig = visibleMasks.map((m) => `${m.id}:${m.kind}:${m.operation}:${m.inverted ? 1 : 0}:${m.feather || 0}:${m.angle || 0}:${m.position || 0}:${m.resolvedUrl || m.localMaskDataUrl || ''}`).join('|');
   const sig = JSON.stringify([
     img.src, sx, sy, sw, sh, x, y, w, h, zW, zH, zoom, layer.aspectFit || 'cover',
     layer.rotation, layer.flipH, layer.flipV, layer.skewX, layer.skewY,
-    layer.opacity, scale, layer.maskDataUrl || '', layer.maskPreset || null, f || null,
+    layer.opacity, scale, layer.maskDataUrl || '', layer.maskPreset || null, masksSig, f || null,
   ]);
   const cachedCanvas = getCachedLayerCanvas(layer.id, sig);
   const filterAlpha = (f?.filterOpacity ?? 100) / 100;
@@ -352,6 +362,11 @@ function renderImageWithMask(
       offCtx.globalCompositeOperation = 'destination-in';
       offCtx.drawImage(maskImg, x * scale, y * scale, w * scale, h * scale);
       offCtx.restore();
+    }
+
+    // Passo 4 do pipeline: Pilha de máscaras booleanas estilo Lightroom (add / subtract / intersect)
+    if (visibleMasks.length > 0) {
+      applyMaskStackToContext(offCtx, visibleMasks, x * scale, y * scale, w * scale, h * scale, bufW, bufH, scale);
     }
 
     // Armazena resultado no cache por camada (Dirty Flag)
@@ -477,11 +492,125 @@ function applyMaskPresetToContext(
   targetCtx.restore();
 }
 
+function applyMaskStackToContext(
+  targetCtx: CanvasRenderingContext2D,
+  masks: StudioMaskItem[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  bufW: number,
+  bufH: number,
+  scale: number
+) {
+  if (masks.length === 0 || typeof document === 'undefined') return;
+  const stackCanvas = document.createElement('canvas');
+  stackCanvas.width = bufW;
+  stackCanvas.height = bufH;
+  const sCtx = stackCanvas.getContext('2d');
+  if (!sCtx) return;
+
+  const itemCanvas = document.createElement('canvas');
+  itemCanvas.width = bufW;
+  itemCanvas.height = bufH;
+  const iCtx = itemCanvas.getContext('2d');
+  if (!iCtx) return;
+
+  let hasAny = false;
+  for (let idx = 0; idx < masks.length; idx++) {
+    const m = masks[idx];
+    iCtx.clearRect(0, 0, bufW, bufH);
+    let rendered = false;
+
+    if (m.kind === 'linear-gradient' || m.kind === 'radial-gradient') {
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      const featherPx = Math.max(0, (m.feather ?? 20) * scale);
+      if (m.kind === 'linear-gradient') {
+        const rad = (((m.angle ?? 180) - 90) * Math.PI) / 180;
+        const halfLen = Math.max(w, h) * 0.5;
+        const posRatio = Math.max(0.1, Math.min(0.9, (m.position ?? 50) / 100));
+        const grad = iCtx.createLinearGradient(
+          cx - Math.cos(rad) * halfLen,
+          cy - Math.sin(rad) * halfLen,
+          cx + Math.cos(rad) * halfLen,
+          cy + Math.sin(rad) * halfLen
+        );
+        const soft = Math.max(0.05, Math.min(0.45, featherPx / Math.max(100, halfLen * 2) + 0.12));
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(Math.max(0.01, posRatio - soft), 'rgba(255,255,255,1)');
+        grad.addColorStop(Math.min(0.99, posRatio + soft), 'rgba(255,255,255,0)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        iCtx.fillStyle = grad;
+        iCtx.fillRect(x, y, w, h);
+        rendered = true;
+      } else {
+        const posRatio = Math.max(0.15, Math.min(0.95, (m.position ?? 55) / 100));
+        const maxR = Math.min(w, h) * 0.5;
+        const rInner = maxR * posRatio * 0.65;
+        const rOuter = Math.max(rInner + 4, maxR * (posRatio + 0.25));
+        const grad = iCtx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        iCtx.fillStyle = grad;
+        iCtx.fillRect(x, y, w, h);
+        rendered = true;
+      }
+    } else {
+      const mSrc = m.resolvedUrl || m.localMaskDataUrl || '';
+      const mImg = mSrc ? getImageSync(mSrc) : null;
+      if (mImg && mImg.complete && mImg.naturalWidth > 0) {
+        const featherPx = Math.max(0, (m.feather || 0) * scale);
+        iCtx.save();
+        iCtx.filter = featherPx > 0 ? `blur(${featherPx}px)` : 'none';
+        iCtx.drawImage(mImg, x, y, w, h);
+        iCtx.restore();
+        rendered = true;
+      }
+    }
+
+    if (!rendered) continue;
+
+    if (m.inverted) {
+      iCtx.save();
+      iCtx.globalCompositeOperation = 'xor';
+      iCtx.fillStyle = '#ffffff';
+      iCtx.fillRect(x, y, w, h);
+      iCtx.restore();
+    }
+
+    sCtx.save();
+    if (!hasAny) {
+      sCtx.globalCompositeOperation = 'source-over';
+      hasAny = true;
+    } else if (m.operation === 'subtract') {
+      sCtx.globalCompositeOperation = 'destination-out';
+    } else if (m.operation === 'intersect') {
+      sCtx.globalCompositeOperation = 'destination-in';
+    } else {
+      sCtx.globalCompositeOperation = 'source-over';
+    }
+    sCtx.drawImage(itemCanvas, 0, 0);
+    sCtx.restore();
+  }
+
+  if (hasAny) {
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = 'destination-in';
+    targetCtx.drawImage(stackCanvas, 0, 0);
+    targetCtx.restore();
+  }
+}
+
 function buildShapePath(ctx: CanvasRenderingContext2D, layer: StudioShapeLayer, x: number, y: number, w: number, h: number) {
   const t = layer.shapeType;
   ctx.beginPath();
-  if (t === 'circle') {
+  if (t === 'circle' || t === 'ring') {
     ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else if (t === 'pill') {
+    const r = Math.min(w, h) / 2;
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
   } else if (t === 'triangle') {
     ctx.moveTo(x + w / 2, y); ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); ctx.closePath();
   } else if (t === 'hexagon') {
@@ -492,36 +621,516 @@ function buildShapePath(ctx: CanvasRenderingContext2D, layer: StudioShapeLayer, 
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-  } else if (t === 'callout') {
-    if (ctx.roundRect) ctx.roundRect(x, y, w, h * 0.8, 12);
-    else ctx.rect(x, y, w, h * 0.8);
+  } else if (t === 'callout' || t === 'speech-bubble') {
+    const bodyH = h * 0.8;
+    const r = Math.max(0, Math.min(w / 2, bodyH / 2, layer.borderRadius ?? 18));
+    if (ctx.roundRect) ctx.roundRect(x, y, w, bodyH, r);
+    else ctx.rect(x, y, w, bodyH);
+    if (t === 'speech-bubble') {
+      const tailX = layer.tailDirection?.includes('right') ? x + w * 0.72 : x + w * 0.22;
+      const tipX = layer.tailDirection?.includes('right') ? x + w * 0.84 : x + w * 0.14;
+      ctx.moveTo(tailX, y + bodyH - 1);
+      ctx.lineTo(tipX, y + h);
+      ctx.lineTo(tailX + w * 0.1, y + bodyH - 1);
+      ctx.closePath();
+    }
   } else {
-    ctx.rect(x, y, w, h);
+    const maxR = Math.min(w, h) / 2;
+    const defaultR = t === 'whiteboard-card' || t === 'board' ? 24 : 0;
+    const r = Math.max(0, Math.min(maxR, layer.borderRadius ?? defaultR));
+    if (r > 0 && ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
   }
+}
+
+const boardTextureCache = new Map<'blackboard' | 'whiteboard', OffscreenCanvas | HTMLCanvasElement>();
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function getBoardTextureCanvas(variant: 'blackboard' | 'whiteboard'): OffscreenCanvas | HTMLCanvasElement | null {
+  const cached = boardTextureCache.get(variant);
+  if (cached) return cached;
+
+  const size = 256;
+  let canvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+  if (typeof OffscreenCanvas !== 'undefined') {
+    canvas = new OffscreenCanvas(size, size);
+  } else if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    canvas = c;
+  }
+  if (!canvas) return null;
+
+  const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+  if (!ctx) return null;
+
+  const rand = seededRand(variant === 'blackboard' ? 0x5141d20 : 0x7a2b91e);
+  if (variant === 'blackboard') {
+    ctx.fillStyle = '#11181c';
+    ctx.fillRect(0, 0, size, size);
+    // Poeira sutil de giz e grão de ardósia determinístico
+    for (let i = 0; i < 650; i++) {
+      const gx = rand() * size;
+      const gy = rand() * size;
+      const alpha = 0.015 + rand() * 0.04;
+      ctx.fillStyle = rand() > 0.35 ? `rgba(226,232,240,${alpha})` : `rgba(0,0,0,${alpha * 1.4})`;
+      ctx.fillRect(gx, gy, 1 + rand() * 1.5, 1 + rand() * 1.5);
+    }
+    ctx.strokeStyle = 'rgba(241,245,249,0.025)';
+    ctx.lineWidth = 10;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      const sy = rand() * size;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(size, sy + (rand() - 0.5) * 32);
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = '#fafafa';
+    ctx.fillRect(0, 0, size, size);
+    // Micro-textura sutil de whiteboard
+    for (let i = 0; i < 320; i++) {
+      const gx = rand() * size;
+      const gy = rand() * size;
+      const alpha = 0.012 + rand() * 0.02;
+      ctx.fillStyle = `rgba(148,163,184,${alpha})`;
+      ctx.fillRect(gx, gy, 1.2, 1.2);
+    }
+  }
+
+  boardTextureCache.set(variant, canvas);
+  return canvas;
+}
+
+function drawArrowHead(ctx: CanvasRenderingContext2D, tipX: number, tipY: number, angle: number, size: number) {
+  ctx.save();
+  ctx.translate(tipX, tipY);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-size, -size * 0.62);
+  ctx.lineTo(-size * 0.78, 0);
+  ctx.lineTo(-size, size * 0.62);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSvg24Path(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, draw: (s: number) => void) {
+  ctx.save();
+  const size = Math.min(w, h);
+  const ox = x + (w - size) / 2;
+  const oy = y + (h - size) / 2;
+  ctx.translate(ox, oy);
+  ctx.scale(size / 24, size / 24);
+  draw(size);
+  ctx.restore();
 }
 
 function renderVectorShape(ctx: CanvasRenderingContext2D, layer: StudioShapeLayer, canvasW: number, canvasH: number, onNeedRepaint?: () => void) {
   const x = layer.x * canvasW, y = layer.y * canvasH, w = layer.width * canvasW, h = layer.height * canvasH;
   ctx.save();
-  ctx.globalAlpha = layer.opacity;
+  ctx.globalAlpha = layer.opacity ?? 1;
   ctx.translate(x + w / 2, y + h / 2);
   if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
   if (layer.flipH || layer.flipV) ctx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
   ctx.translate(-(x + w / 2), -(y + h / 2));
 
-  ctx.fillStyle = layer.fillColor || '#ffffff';
-  ctx.strokeStyle = layer.strokeColor || '#FFCC00';
+  const mainColor = layer.fillColor || '#ffffff';
+  ctx.fillStyle = mainColor;
+  ctx.strokeStyle = layer.strokeColor || mainColor;
   ctx.lineWidth = layer.strokeWidth ?? 0;
   const t = layer.shapeType;
 
-  if (t === 'arrow' || t === 'arrow-double' || t === 'arrow-curved') {
-    ctx.lineWidth = layer.strokeWidth || 4;
-    ctx.beginPath(); ctx.moveTo(x, y + h / 2);
-    if (t === 'arrow-curved') ctx.quadraticCurveTo(x + w * 0.5, y, x + w - 16, y + h / 2);
-    else ctx.lineTo(x + w - 16, y + h / 2);
+  // Setas vetoriais limpas com haste e ponta sincronizadas
+  if (
+    t === 'arrow' ||
+    t === 'arrow-thin' ||
+    t === 'arrow-thick' ||
+    t === 'arrow-round' ||
+    t === 'arrow-dashed' ||
+    t === 'arrow-double' ||
+    t === 'arrow-curved'
+  ) {
+    const color = layer.fillColor || layer.strokeColor || '#FFCC00';
+    const baseWidth =
+      t === 'arrow-thin'
+        ? Math.max(2, (layer.strokeWidth || 4) * 0.7)
+        : t === 'arrow-thick'
+          ? Math.max(8, layer.strokeWidth || 10)
+          : Math.max(3, layer.strokeWidth || 5);
+    const headSize = Math.min(Math.max(14, baseWidth * 3.1), Math.max(18, Math.min(w * 0.35, h * 0.75)));
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = baseWidth;
+    ctx.lineCap = t === 'arrow-round' ? 'round' : 'butt';
+    ctx.lineJoin = 'round';
+    if (t === 'arrow-dashed') ctx.setLineDash([Math.max(8, baseWidth * 2), Math.max(6, baseWidth * 1.4)]);
+
+    const midY = y + h / 2;
+    if (t === 'arrow-curved') {
+      const startX = x + baseWidth;
+      const startY = y + h * 0.78;
+      const cpX = x + w * 0.45;
+      const cpY = y + h * 0.08;
+      const endX = x + w - headSize * 0.55;
+      const endY = y + h * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.quadraticCurveTo(cpX, cpY, endX, endY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const angle = Math.atan2(endY - cpY, endX - cpX);
+      drawArrowHead(ctx, x + w - 2, endY + Math.sin(angle) * headSize * 0.35, angle, headSize);
+    } else {
+      const startX = t === 'arrow-double' ? x + headSize * 0.7 : x + (t === 'arrow-round' ? baseWidth / 2 : 0);
+      const endX = x + w - headSize * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(startX, midY);
+      ctx.lineTo(Math.max(startX + 2, endX), midY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawArrowHead(ctx, x + w, midY, 0, headSize);
+      if (t === 'arrow-double') {
+        drawArrowHead(ctx, x, midY, Math.PI, headSize);
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (t === 'line' || t === 'divider') {
+    const color = layer.fillColor || layer.strokeColor || '#FFCC00';
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = Math.max(2, layer.strokeWidth || 4);
+    ctx.lineCap = 'round';
+    const midY = y + h / 2;
+    if (t === 'divider') {
+      const gap = Math.min(24, w * 0.08);
+      const cx = x + w / 2;
+      ctx.beginPath();
+      ctx.moveTo(x, midY);
+      ctx.lineTo(cx - gap, midY);
+      ctx.moveTo(cx + gap, midY);
+      ctx.lineTo(x + w, midY);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx, midY - 6);
+      ctx.lineTo(cx + 6, midY);
+      ctx.lineTo(cx, midY + 6);
+      ctx.lineTo(cx - 6, midY);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(x, midY);
+      ctx.lineTo(x + w, midY);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (t === 'ring') {
+    const color = layer.fillColor || layer.strokeColor || '#00D4FF';
+    const lw = Math.max(4, layer.strokeWidth || Math.max(6, Math.min(w, h) * 0.08));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.ellipse(x + w / 2, y + h / 2, Math.max(1, w / 2 - lw / 2), Math.max(1, h / 2 - lw / 2), 0, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x + w, y + h / 2); ctx.lineTo(x + w - 18, y + h / 2 - 12); ctx.lineTo(x + w - 18, y + h / 2 + 12); ctx.closePath(); ctx.fill();
-    if (t === 'arrow-double') { ctx.beginPath(); ctx.moveTo(x, y + h / 2); ctx.lineTo(x + 18, y + h / 2 - 12); ctx.lineTo(x + 18, y + h / 2 + 12); ctx.closePath(); ctx.fill(); }
+    ctx.restore();
+    return;
+  }
+
+  // Ícones do Instagram (viewBox 24x24)
+  if (t === 'ig-like' || t === 'ig-like-filled' || t === 'ig-comment' || t === 'ig-send' || t === 'ig-save') {
+    const color = layer.fillColor || '#FFFFFF';
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = Math.max(1.8, (layer.strokeWidth || 2.1));
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    drawSvg24Path(ctx, x, y, w, h, () => {
+      if (t === 'ig-like' || t === 'ig-like-filled') {
+        ctx.beginPath();
+        ctx.moveTo(12, 20.5);
+        ctx.bezierCurveTo(12, 20.5, 3, 14.8, 3, 8.8);
+        ctx.bezierCurveTo(3, 5.8, 5.4, 3.5, 8.2, 3.5);
+        ctx.bezierCurveTo(10, 3.5, 11.4, 4.5, 12, 5.7);
+        ctx.bezierCurveTo(12.6, 4.5, 14, 3.5, 15.8, 3.5);
+        ctx.bezierCurveTo(18.6, 3.5, 21, 5.8, 21, 8.8);
+        ctx.bezierCurveTo(21, 14.8, 12, 20.5, 12, 20.5);
+        ctx.closePath();
+        if (t === 'ig-like-filled') ctx.fill();
+        else ctx.stroke();
+      } else if (t === 'ig-comment') {
+        ctx.beginPath();
+        ctx.arc(12, 11.5, 8.5, 0.85, Math.PI * 2 + 0.15, false);
+        ctx.lineTo(20.5, 20.5);
+        ctx.lineTo(15.2, 18.8);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (t === 'ig-send') {
+        ctx.beginPath();
+        ctx.moveTo(21, 3.5);
+        ctx.lineTo(3, 10.5);
+        ctx.lineTo(10.5, 13.5);
+        ctx.lineTo(13.5, 21);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(21, 3.5);
+        ctx.lineTo(10.5, 13.5);
+        ctx.stroke();
+      } else if (t === 'ig-save') {
+        ctx.beginPath();
+        ctx.moveTo(5.5, 3.5);
+        ctx.lineTo(18.5, 3.5);
+        ctx.lineTo(18.5, 20.5);
+        ctx.lineTo(12, 15.8);
+        ctx.lineTo(5.5, 20.5);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (t === 'ig-bar') {
+    const color = layer.fillColor || '#FFFFFF';
+    const iconSize = Math.min(h * 0.72, w * 0.14);
+    const padX = Math.max(8, w * 0.04);
+    const gap = iconSize * 0.65;
+    const cy = y + h / 2;
+    const drawIconAt = (ix: number, fn: () => void) => {
+      ctx.save();
+      ctx.translate(ix, cy - iconSize / 2);
+      ctx.scale(iconSize / 24, iconSize / 24);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 2.1;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      fn();
+      ctx.restore();
+    };
+    // Heart
+    drawIconAt(x + padX, () => {
+      ctx.beginPath();
+      ctx.moveTo(12, 20.5);
+      ctx.bezierCurveTo(12, 20.5, 3, 14.8, 3, 8.8);
+      ctx.bezierCurveTo(3, 5.8, 5.4, 3.5, 8.2, 3.5);
+      ctx.bezierCurveTo(10, 3.5, 11.4, 4.5, 12, 5.7);
+      ctx.bezierCurveTo(12.6, 4.5, 14, 3.5, 15.8, 3.5);
+      ctx.bezierCurveTo(18.6, 3.5, 21, 5.8, 21, 8.8);
+      ctx.bezierCurveTo(21, 14.8, 12, 20.5, 12, 20.5);
+      ctx.closePath();
+      ctx.stroke();
+    });
+    // Comment
+    drawIconAt(x + padX + iconSize + gap, () => {
+      ctx.beginPath();
+      ctx.arc(12, 11.5, 8.5, 0.85, Math.PI * 2 + 0.15, false);
+      ctx.lineTo(20.5, 20.5);
+      ctx.lineTo(15.2, 18.8);
+      ctx.closePath();
+      ctx.stroke();
+    });
+    // Send
+    drawIconAt(x + padX + (iconSize + gap) * 2, () => {
+      ctx.beginPath();
+      ctx.moveTo(21, 3.5);
+      ctx.lineTo(3, 10.5);
+      ctx.lineTo(10.5, 13.5);
+      ctx.lineTo(13.5, 21);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(21, 3.5);
+      ctx.lineTo(10.5, 13.5);
+      ctx.stroke();
+    });
+    // Save on right
+    drawIconAt(x + w - padX - iconSize, () => {
+      ctx.beginPath();
+      ctx.moveTo(5.5, 3.5);
+      ctx.lineTo(18.5, 3.5);
+      ctx.lineTo(18.5, 20.5);
+      ctx.lineTo(12, 15.8);
+      ctx.lineTo(5.5, 20.5);
+      ctx.closePath();
+      ctx.stroke();
+    });
+    ctx.restore();
+    return;
+  }
+
+  // Indicadores de Carrossel ("Próxima imagem")
+  if (t === 'carousel-chevron' || t === 'carousel-double') {
+    const color = layer.fillColor || '#FFFFFF';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2.5, layer.strokeWidth || Math.min(w, h) * 0.12);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (t === 'carousel-chevron') {
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.32, y + h * 0.18);
+      ctx.lineTo(x + w * 0.72, y + h * 0.5);
+      ctx.lineTo(x + w * 0.32, y + h * 0.82);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.2, y + h * 0.22);
+      ctx.lineTo(x + w * 0.5, y + h * 0.5);
+      ctx.lineTo(x + w * 0.2, y + h * 0.78);
+      ctx.moveTo(x + w * 0.52, y + h * 0.22);
+      ctx.lineTo(x + w * 0.82, y + h * 0.5);
+      ctx.lineTo(x + w * 0.52, y + h * 0.78);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (t === 'carousel-pill') {
+    const bg = layer.fillColor || '#00D4FF';
+    const fg = layer.strokeColor || '#040714';
+    const r = Math.min(w, h) / 2;
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
+    ctx.fill();
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = Math.max(2.5, Math.min(w, h) * 0.08);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const cx = x + w / 2, cy = y + h / 2, s = Math.min(w, h) * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(cx - s, cy);
+    ctx.lineTo(cx + s, cy);
+    ctx.moveTo(cx + s * 0.25, cy - s * 0.75);
+    ctx.lineTo(cx + s, cy);
+    ctx.lineTo(cx + s * 0.25, cy + s * 0.75);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (t === 'carousel-swipe') {
+    const bg = layer.fillColor || '#00D4FF';
+    const fg = layer.strokeColor || '#040714';
+    const r = Math.min(w, h) / 2;
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
+    ctx.fill();
+    ctx.fillStyle = fg;
+    ctx.font = `800 ${Math.max(12, Math.round(h * 0.42))}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Arrasta →', x + w / 2, y + h / 2 + 1);
+    ctx.restore();
+    return;
+  }
+
+  if (t === 'carousel-dots') {
+    const color = layer.fillColor || '#FFFFFF';
+    const r = Math.max(3, Math.min(h * 0.36, w * 0.08));
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const step = Math.max(r * 3.2, w * 0.26);
+    [ -1, 0, 1 ].forEach((dir, idx) => {
+      ctx.save();
+      ctx.globalAlpha = (layer.opacity ?? 1) * (idx === 0 ? 1 : 0.42);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx + dir * step, cy, idx === 0 ? r * 1.15 : r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+    ctx.restore();
+    return;
+  }
+
+  // Destaques e Badges
+  if (t === 'highlighter-stroke') {
+    ctx.save();
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.rotate(-0.025);
+    ctx.fillStyle = layer.fillColor || '#FFE600';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * 0.35);
+    else ctx.rect(-w / 2, -h / 2, w, h);
+    ctx.fill();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (t === 'badge-sparkle' || t === 'badge-check' || t === 'badge-alert') {
+    const bg = layer.fillColor || '#FFCC00';
+    const fg = layer.strokeColor || '#040714';
+    drawSvg24Path(ctx, x, y, w, h, () => {
+      if (t === 'badge-sparkle') {
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.moveTo(12, 2);
+        ctx.quadraticCurveTo(13.2, 10.8, 22, 12);
+        ctx.quadraticCurveTo(13.2, 13.2, 12, 22);
+        ctx.quadraticCurveTo(10.8, 13.2, 2, 12);
+        ctx.quadraticCurveTo(10.8, 10.8, 12, 2);
+        ctx.closePath();
+        ctx.fill();
+      } else if (t === 'badge-check') {
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(12, 12, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = fg;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(7.5, 12.2);
+        ctx.lineTo(10.6, 15.3);
+        ctx.lineTo(16.8, 9.1);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.moveTo(12, 2.5);
+        ctx.lineTo(22, 20);
+        ctx.lineTo(2, 20);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = fg;
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(12, 9);
+        ctx.lineTo(12, 14);
+        ctx.stroke();
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(12, 17, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
     ctx.restore();
     return;
   }
@@ -546,7 +1155,6 @@ function renderVectorShape(ctx: CanvasRenderingContext2D, layer: StudioShapeLaye
 
     ctx.save();
     if (t === 'science-atom') {
-      // Para o átomo com frameClip, recorta pelo círculo orbital central
       ctx.beginPath();
       ctx.ellipse(x + w / 2, y + h / 2, w * 0.45, h * 0.45, 0, 0, Math.PI * 2);
     } else {
@@ -555,16 +1163,58 @@ function renderVectorShape(ctx: CanvasRenderingContext2D, layer: StudioShapeLaye
     ctx.clip();
     if (clipImg) {
       const z = Math.max(1, layer.frameClip.zoom || 1);
-      const dw = w * z;
-      const dh = h * z;
+      const iw = clipImg.naturalWidth || w;
+      const ih = clipImg.naturalHeight || h;
+      // Cover centralizado respeitando proporção da foto
+      const coverScale = Math.max(w / iw, h / ih);
+      const dw = iw * coverScale * z;
+      const dh = ih * coverScale * z;
       const dx = x + (w - dw) / 2 + (layer.frameClip.panX || 0) * w;
       const dy = y + (h - dh) / 2 + (layer.frameClip.panY || 0) * h;
       ctx.drawImage(clipImg, dx, dy, dw, dh);
     }
     ctx.restore();
   } else if (t !== 'science-atom') {
+    ctx.save();
+    if (layer.shadowBlur && layer.shadowBlur > 0) {
+      ctx.shadowColor = layer.shadowColor || 'rgba(0, 0, 0, 0.38)';
+      ctx.shadowBlur = layer.shadowBlur;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 6;
+    }
     buildShapePath(ctx, layer, x, y, w, h);
     ctx.fill();
+    if (t === 'board' || t === 'whiteboard-card') {
+      const variant: 'blackboard' | 'whiteboard' =
+        layer.boardVariant || (t === 'whiteboard-card' ? 'whiteboard' : 'blackboard');
+      const tex = getBoardTextureCanvas(variant);
+      if (tex) {
+        ctx.save();
+        buildShapePath(ctx, layer, x, y, w, h);
+        ctx.clip();
+        const pat = ctx.createPattern(tex as CanvasImageSource, 'repeat');
+        if (pat) {
+          ctx.globalAlpha = (layer.opacity ?? 1) * (variant === 'blackboard' ? 0.92 : 0.72);
+          ctx.fillStyle = pat;
+          ctx.fillRect(x, y, w, h);
+        }
+        // Reflexo sutil para whiteboard ou vinheta suave para ardósia
+        const sheen = ctx.createLinearGradient(x, y, x + w, y + h);
+        if (variant === 'whiteboard') {
+          sheen.addColorStop(0, 'rgba(255,255,255,0.38)');
+          sheen.addColorStop(0.45, 'rgba(255,255,255,0.04)');
+          sheen.addColorStop(1, 'rgba(203,213,225,0.14)');
+        } else {
+          sheen.addColorStop(0, 'rgba(255,255,255,0.05)');
+          sheen.addColorStop(0.5, 'rgba(0,0,0,0)');
+          sheen.addColorStop(1, 'rgba(0,0,0,0.22)');
+        }
+        ctx.fillStyle = sheen;
+        ctx.fillRect(x, y, w, h);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
   }
 
   // Desenho do contorno limpo após ctx.restore()
@@ -573,6 +1223,19 @@ function renderVectorShape(ctx: CanvasRenderingContext2D, layer: StudioShapeLaye
     ctx.lineWidth = layer.strokeWidth || 4;
     for (let i = 0; i < 3; i++) { ctx.save(); ctx.translate(cx, cy); ctx.rotate((i * Math.PI) / 3); ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h / 5, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
     ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+  } else if (layer.borderGradient && layer.borderGradient.length >= 2) {
+    const lw = Math.max(2, layer.strokeWidth || 4);
+    const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+    const stops = layer.borderGradient;
+    stops.forEach((c, idx) => {
+      grad.addColorStop(stops.length === 1 ? 0 : idx / (stops.length - 1), c);
+    });
+    ctx.save();
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = lw;
+    buildShapePath(ctx, layer, x, y, w, h);
+    ctx.stroke();
+    ctx.restore();
   } else if (layer.strokeWidth && layer.strokeWidth > 0) {
     buildShapePath(ctx, layer, x, y, w, h);
     ctx.stroke();
@@ -734,6 +1397,24 @@ export function renderSlideToCanvas(
           });
       } else {
         if (imgLayer.maskDataUrl && !maskImg) { preloadImage(imgLayer.maskDataUrl).then(() => options?.onNeedRepaint?.()).catch(() => {}); }
+        if (Array.isArray(imgLayer.masks)) {
+          for (const m of imgLayer.masks) {
+            if (!m.visible) continue;
+            const mSrc = m.resolvedUrl || m.localMaskDataUrl;
+            if (mSrc && !getImageSync(mSrc)) {
+              preloadImage(mSrc).then(() => options?.onNeedRepaint?.()).catch(() => {});
+            } else if (!mSrc && m.assetId) {
+              hydrateMaskUrlFromCache(m.assetId)
+                .then((url) => {
+                  if (url) {
+                    m.resolvedUrl = url;
+                    return preloadImage(url).then(() => options?.onNeedRepaint?.());
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+        }
         const effectiveImgLayer = options?.bypassPhotoFilters
           ? { ...imgLayer, filters: undefined }
           : { ...imgLayer, filters: composePhotoFilters(slide.globalFilters, imgLayer.filters) };
@@ -784,6 +1465,7 @@ export function renderSlideToCanvas(
           text: processed, mode: textLayer.textKind === 'title' ? 'title' : 'body',
           tokens, boxCenterX: 0, boxTopY: localTopY, maxBoxWidth, boxHeight: boxH, fontSize: textLayer.fontSize,
           align: textLayer.align, customColorOverride: textLayer.color,
+          tricolorAuto: Boolean(textLayer.tricolorAuto),
           lineHeightMultiplier: textLayer.lineHeight || 1.24,
           fontFamily: textLayer.fontFamily,
           bold: textLayer.bold,

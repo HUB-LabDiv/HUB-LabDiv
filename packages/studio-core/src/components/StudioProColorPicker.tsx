@@ -4,6 +4,8 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { StudioLiveSlider } from './StudioLiveSlider';
 import { useOptionalStudio } from './StudioContext';
+import { useOrganizationBrand } from './OrganizationBrandProvider';
+import { getOrgQuickSwatches } from '../lib/org-brand-tokens';
 
 export interface StudioProColorPickerProps {
   color: string;
@@ -73,10 +75,12 @@ export function StudioProColorPicker({
   color,
   onChange,
   onClose,
-  brandSwatches = ['#00D4FF', '#FFCC00', '#FF1E56', '#00FF66', '#0066FF', '#FFFFFF', '#121212'],
+  brandSwatches,
   canvasRefForFallback,
   className = '',
 }: StudioProColorPickerProps) {
+  const { tokens } = useOrganizationBrand();
+  const resolvedBrandSwatches = brandSwatches ?? getOrgQuickSwatches(tokens).map((s) => s.hex);
   const [rgb, setRgb] = useState<[number, number, number]>(() => hexToRgb(color));
   const [hexInput, setHexInput] = useState(color.toUpperCase());
   const optionalStudio = useOptionalStudio();
@@ -323,13 +327,13 @@ export function StudioProColorPicker({
       </div>
 
       {/* Paleta Oficial da Organização & Cores de Alto Contraste */}
-      {brandSwatches.length > 0 && (
+      {resolvedBrandSwatches.length > 0 && (
         <div className="pt-2 border-t border-border-subtle space-y-1">
           <span className="text-[9px] font-bold uppercase tracking-wider text-fg-muted block">
             Paleta da Marca & Contraste
           </span>
           <div className="flex flex-wrap gap-1.5">
-            {brandSwatches.map((swatch) => (
+            {resolvedBrandSwatches.map((swatch) => (
               <button
                 key={swatch}
                 type="button"

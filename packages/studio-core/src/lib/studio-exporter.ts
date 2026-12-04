@@ -740,7 +740,16 @@ function drawVectorTextLayerOnPdfPage(
       const bold = layer.bold !== undefined ? layer.bold : isTitle || heading || Boolean(span.bold) || Boolean(span.colorCode);
       const italic = layer.italic !== undefined ? layer.italic : Boolean(span.italic);
       const strike = Boolean(span.strike);
-      const colorHex =
+      const tricolorPalette =
+        tokens?.accents && tokens.accents.length >= 3
+          ? tokens.accents.slice(0, 3)
+          : [
+              tokens?.primaryColor || '#ff1e1e',
+              tokens?.secondaryColor || '#0066ff',
+              tokens?.tertiaryColor || '#00ff44',
+            ];
+      const hasExplicitColor = Boolean(span.colorCode && PDF_TAG_COLOR_MAP[span.colorCode]) || Boolean(span.isAccent && !span.italic);
+      const explicitHex =
         span.colorCode && PDF_TAG_COLOR_MAP[span.colorCode]
           ? PDF_TAG_COLOR_MAP[span.colorCode]
           : span.isAccent && !span.italic
@@ -752,6 +761,9 @@ function drawVectorTextLayerOnPdfPage(
 
       for (const word of words) {
         const widthMm = doc.getTextWidth(word);
+        const colorHex = !hasExplicitColor && layer.tricolorAuto
+          ? tricolorPalette[runs.filter((r) => r.kind === 'word').length % tricolorPalette.length]
+          : explicitHex;
         runs.push({
           kind: 'word',
           text: word,
@@ -896,7 +908,8 @@ export async function exportCarouselToPdf(
   }
 ): Promise<void> {
   await ensureFontsReady();
-  const { jsPDF } = await import('jspdf');
+  const jspdfMod = await import('jspdf');
+  const jsPDF = jspdfMod.jsPDF ?? (jspdfMod as unknown as { default: typeof jspdfMod.jsPDF }).default;
 
   const firstDims = resolveCanvasDimensions(
     slides[0]?.aspectRatio || aspectRatio,

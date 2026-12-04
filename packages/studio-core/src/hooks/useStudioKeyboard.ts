@@ -4,11 +4,14 @@
 import { useEffect, useRef } from 'react';
 import type { StudioLayer } from '../components/types';
 
-interface StudioKeyboardActions {
+export interface StudioKeyboardActions {
   selectedLayer: StudioLayer | null;
   selectedLayerIds?: string[];
+  hasSelection?: boolean;
   isSelectedLocked?: boolean;
   isEditingText?: boolean;
+  isCropping?: boolean;
+  nudgeStepPx?: { x: number; y: number };
   onUndo: () => void;
   onRedo: () => void;
   onDeleteLayer: (id: string) => void;
@@ -18,221 +21,338 @@ interface StudioKeyboardActions {
   onMoveLayer: (id: string, dx: number, dy: number) => void;
   onMoveLayersBatch?: (ids: string[], dx: number, dy: number) => void;
   onReorderLayer: (up: boolean) => void;
+  onReorderLayerExtreme?: (toFront: boolean) => void;
+  onToggleLock?: () => void;
   onSaveDraft: () => void;
   onClearSelection: () => void;
   onEscapeGlobal?: () => void;
+  onConfirmActiveOp?: () => boolean | void;
   onGroupSelected?: () => void;
   onUngroupSelected?: () => void;
   onSelectAll?: () => void;
   onCopyLayers?: () => boolean;
+  onCutLayers?: () => boolean;
   onPasteLayers?: () => string[];
+  onPasteExternalImage?: (file: File) => void;
   onSelectToolV?: () => void;
+  onSelectToolHand?: () => void;
+  onSelectToolCrop?: () => void;
   onToggleBrush?: () => void;
   onSelectToolText?: () => void;
   onToggleEyedropper?: () => void;
   onToggleShortcuts?: () => void;
   onTempHandStart?: () => void;
   onTempHandEnd?: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onZoomFit?: () => void;
+  onZoom100?: () => void;
+}
+
+function isTypingElement(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName?.toLowerCase() || '';
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  if (el.isContentEditable) return true;
+  return false;
 }
 
 export function useStudioKeyboard(actions: StudioKeyboardActions) {
   const spaceHeldRef = useRef(false);
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
 
   useEffect(() => {
-    const isTypingTarget = (e: KeyboardEvent) => {
+    const isTypingTarget = (e: Event) => {
+      const act = actionsRef.current;
       const activeEl = document.activeElement as HTMLElement | null;
       const targetEl = e.target as HTMLElement | null;
-      return Boolean(
-        actions.isEditingText ||
-        ['input', 'textarea', 'select', 'button'].includes(activeEl?.tagName?.toLowerCase() || '') ||
-        ['input', 'textarea', 'select', 'button'].includes(targetEl?.tagName?.toLowerCase() || '') ||
-        activeEl?.isContentEditable ||
-        targetEl?.isContentEditable
-      );
+      return Boolean(act.isEditingText || isTypingElement(activeEl) || isTypingElement(targetEl));
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const act = actionsRef.current;
       const isInput = isTypingTarget(e);
       const isCtrlOrCmd = e.ctrlKey || e.metaKey;
 
-      // Se estiver digitando em campo de texto ou editor inline, NUNCA executa atalhos de canvas
+      // Regra crítica de foco: nunca intercepta atalhos de edição ou teclas únicas dentro de inputs/texto
       if (isInput) {
         if (isCtrlOrCmd && e.key.toLowerCase() === 's') {
           e.preventDefault();
-          actions.onSaveDraft();
+          act.onSaveDraft();
         }
         return;
       }
 
-      // Espaço para Mãozinha temporária (ignora se foco está em botão para não impedir clique por teclado? Não, Space no canvas ativa pan)
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName?.toLowerCase();
+      const isFocusedButton = activeTag === 'button';
+
+      // Espaço segurado -> Mão (Pan) temporária (desfoca botão de UI se focado)
       if (e.code === 'Space' && !isCtrlOrCmd && !e.altKey) {
         e.preventDefault();
-        if (!e.repeat && !spaceHeldRef.current) {
+        if (isFocusedButton) {
+          (document.activeElement as HTMLElement)?.blur();
+        }
+        if (e.repeat) return;
+        if (!spaceHeldRef.current) {
           spaceHeldRef.current = true;
-          actions.onTempHandStart?.();
+          act.onTempHandStart?.();
         }
         return;
       }
 
-      // Cheatsheet global (? - compatível com ABNT2 sem depender de shiftKey)
+      // Enter -> Confirmar operação ativa (ex.: aplicar corte)
+      if (e.key === 'Enter' && !isCtrlOrCmd && !e.altKey && !isFocusedButton) {
+        if (act.isCropping && act.onConfirmActiveOp) {
+          e.preventDefault();
+          act.onConfirmActiveOp();
+          return;
+        }
+      }
+
+      // Cheatsheet global (?)
       if (e.key === '?' && !isCtrlOrCmd && !e.altKey) {
         e.preventDefault();
-        actions.onToggleShortcuts?.();
+        act.onToggleShortcuts?.();
         return;
       }
 
-      // Undo / Redo
+      // Undo / Redo: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y
       if (isCtrlOrCmd && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) actions.onRedo();
-        else actions.onUndo();
+        if (e.shiftKey) act.onRedo();
+        else act.onUndo();
         return;
       }
       if (isCtrlOrCmd && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        actions.onRedo();
+        act.onRedo();
         return;
       }
 
-      // Salvar rascunho: Ctrl+S
+      // Salvar imediato: Ctrl/Cmd+S
       if (isCtrlOrCmd && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        actions.onSaveDraft();
+        act.onSaveDraft();
         return;
       }
 
-      // Selecionar todas as camadas visíveis e destravadas: Ctrl+A
+      // Zoom por teclado: Ctrl/Cmd + (+/-/0/1)
+      if (isCtrlOrCmd && !e.altKey) {
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          if (act.onZoomIn) {
+            e.preventDefault();
+            act.onZoomIn();
+            return;
+          }
+        }
+        if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          if (act.onZoomOut) {
+            e.preventDefault();
+            act.onZoomOut();
+            return;
+          }
+        }
+        if (e.key === '0' || e.code === 'Numpad0') {
+          if (act.onZoomFit) {
+            e.preventDefault();
+            act.onZoomFit();
+            return;
+          }
+        }
+        if (e.key === '1' || e.code === 'Numpad1') {
+          if (act.onZoom100) {
+            e.preventDefault();
+            act.onZoom100();
+            return;
+          }
+        }
+      }
+
+      // Selecionar tudo: Ctrl/Cmd+A
       if (isCtrlOrCmd && e.key.toLowerCase() === 'a') {
         e.preventDefault();
-        actions.onSelectAll?.();
+        act.onSelectAll?.();
         return;
       }
 
-      // Copiar / Colar camadas no palco (Ctrl/Cmd+C e Ctrl/Cmd+V), sem interferir se houver texto selecionado
+      // Área de transferência: Ctrl/Cmd+C, Ctrl/Cmd+X, Ctrl/Cmd+V
       if (isCtrlOrCmd && !e.shiftKey && !e.altKey) {
         const lowerKey = e.key.toLowerCase();
         const hasDomSelection = Boolean(typeof window !== 'undefined' && window.getSelection?.()?.toString().trim());
         if (lowerKey === 'c' && !hasDomSelection) {
-          if (actions.onCopyLayers?.()) {
+          if (act.onCopyLayers?.()) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (lowerKey === 'x' && !hasDomSelection) {
+          if (act.onCutLayers?.()) {
             e.preventDefault();
           }
           return;
         }
         if (lowerKey === 'v' && !hasDomSelection) {
-          const pastedIds = actions.onPasteLayers?.() || [];
+          const pastedIds = act.onPasteLayers?.() || [];
           if (pastedIds.length > 0) {
             e.preventDefault();
           }
+          // Se clipboard interno vazio, não dá preventDefault para permitir evento 'paste' com imagem externa
           return;
         }
       }
 
-      // Agrupar / Desagrupar: Ctrl+G / Ctrl+Shift+G
+      // Agrupar / Desagrupar: Ctrl/Cmd+G / Ctrl/Cmd+Shift+G
       if (isCtrlOrCmd && e.key.toLowerCase() === 'g') {
         e.preventDefault();
-        if (e.shiftKey) actions.onUngroupSelected?.();
-        else actions.onGroupSelected?.();
+        if (e.shiftKey) act.onUngroupSelected?.();
+        else act.onGroupSelected?.();
         return;
       }
 
-      // Atalhos de ferramenta de 1 tecla (somente sem modificadores)
+      // Bloquear / Desbloquear: Ctrl/Cmd+L
+      if (isCtrlOrCmd && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+        if (act.onToggleLock && (act.selectedLayer || act.hasSelection)) {
+          e.preventDefault();
+          act.onToggleLock();
+          return;
+        }
+      }
+
+      // Atalhos de ferramenta de 1 tecla (sem modificadores)
       if (!isCtrlOrCmd && !e.altKey && !e.metaKey) {
         const lower = e.key.toLowerCase();
         if (lower === 'v') {
           e.preventDefault();
-          actions.onSelectToolV?.();
+          act.onSelectToolV?.();
           return;
         }
-        if (lower === 'b') {
+        if (lower === 'h' && act.onSelectToolHand) {
           e.preventDefault();
-          actions.onToggleBrush?.();
+          act.onSelectToolHand();
           return;
         }
-        if (lower === 't') {
+        if (lower === 'c' && act.onSelectToolCrop) {
           e.preventDefault();
-          actions.onSelectToolText?.();
+          act.onSelectToolCrop();
           return;
         }
-        if (lower === 'i') {
+        if (lower === 'b' && act.onToggleBrush) {
           e.preventDefault();
-          actions.onToggleEyedropper?.();
+          act.onToggleBrush();
+          return;
+        }
+        if (lower === 't' && act.onSelectToolText) {
+          e.preventDefault();
+          act.onSelectToolText();
+          return;
+        }
+        if (lower === 'i' && act.onToggleEyedropper) {
+          e.preventDefault();
+          act.onToggleEyedropper();
           return;
         }
       }
 
-      // Escape global (cancela conta-gotas mesmo sem camada selecionada)
+      // Escape global (cancela corte, conta-gotas, pincel ou limpa seleção)
       if (e.key === 'Escape') {
-        actions.onEscapeGlobal?.();
-        if (actions.selectedLayer) {
-          actions.onClearSelection();
+        act.onEscapeGlobal?.();
+        if (!act.isCropping && (act.selectedLayer || act.hasSelection)) {
+          act.onClearSelection();
         }
         return;
       }
 
-      // Ações que exigem camada selecionada
-      if (!actions.selectedLayer) return;
+      // Ações que exigem seleção
+      const hasAnySelection = Boolean(act.selectedLayer || act.hasSelection || (act.selectedLayerIds && act.selectedLayerIds.length > 0));
+      if (!hasAnySelection) return;
 
-      const effectivelyLocked = Boolean(actions.selectedLayer.locked || actions.isSelectedLocked);
+      const effectivelyLocked = Boolean(act.selectedLayer?.locked || act.isSelectedLocked);
+      const multiIds = act.selectedLayerIds && act.selectedLayerIds.length > 1 ? act.selectedLayerIds : null;
+      const targetId = act.selectedLayer?.id || act.selectedLayerIds?.[0] || '';
 
-      const multiIds = actions.selectedLayerIds && actions.selectedLayerIds.length > 1
-        ? actions.selectedLayerIds
-        : null;
-
-      // Delete / Backspace: excluir camada(s) se não estiver bloqueada (nem na pasta)
+      // Delete / Backspace
       if ((e.key === 'Delete' || e.key === 'Backspace') && !effectivelyLocked) {
         e.preventDefault();
-        if (multiIds && actions.onDeleteLayersBatch) {
-          actions.onDeleteLayersBatch(multiIds);
+        if (multiIds && act.onDeleteLayersBatch) {
+          act.onDeleteLayersBatch(multiIds);
         } else {
-          actions.onDeleteLayer(actions.selectedLayer.id);
+          act.onDeleteLayer(targetId);
         }
         return;
       }
 
-      // Duplicar camada(s): Ctrl+D
-      if (isCtrlOrCmd && e.key.toLowerCase() === 'd') {
+      // Duplicar camada(s): Ctrl/Cmd+D ou Ctrl/Cmd+J
+      if (isCtrlOrCmd && (e.key.toLowerCase() === 'd' || e.key.toLowerCase() === 'j')) {
+        e.preventDefault();
         if (effectivelyLocked) return;
-        e.preventDefault();
-        if (multiIds && actions.onDuplicateLayersBatch) {
-          actions.onDuplicateLayersBatch(multiIds);
+        if (multiIds && act.onDuplicateLayersBatch) {
+          act.onDuplicateLayersBatch(multiIds);
         } else {
-          actions.onDuplicateLayer(actions.selectedLayer.id);
+          act.onDuplicateLayer(targetId);
         }
         return;
       }
 
-      // Reordenação Z-index: [ e ]
-      if (e.key === '[') {
-        e.preventDefault();
-        actions.onReorderLayer(false);
-        return;
-      }
-      if (e.key === ']') {
-        e.preventDefault();
-        actions.onReorderLayer(true);
-        return;
+      // Reordenação Z-index: Ctrl/Cmd+[ / ] e Ctrl/Cmd+Shift+[ / ] (e [ / ] simples)
+      if (e.key === '[' || e.key === ']' || (isCtrlOrCmd && (e.code === 'BracketLeft' || e.code === 'BracketRight'))) {
+        const isUp = e.key === ']' || e.code === 'BracketRight';
+        if (isCtrlOrCmd && e.shiftKey && act.onReorderLayerExtreme) {
+          e.preventDefault();
+          act.onReorderLayerExtreme(isUp);
+          return;
+        }
+        if (isCtrlOrCmd || !e.shiftKey) {
+          e.preventDefault();
+          act.onReorderLayer(isUp);
+          return;
+        }
       }
 
-      // Movimentação por setas (precisão: 0.001 ~1px, Shift: 0.01 ~10px em canvas de 1080px)
+      // Movimentação por setas: 1px (ou Shift + Setas = 10px)
       if (effectivelyLocked) return;
-      const step = e.shiftKey ? 0.01 : 0.001;
+      const baseStepX = act.nudgeStepPx?.x ?? 0.001;
+      const baseStepY = act.nudgeStepPx?.y ?? 0.001;
+      const mult = e.shiftKey ? 10 : 1;
+      const stepX = baseStepX * mult;
+      const stepY = baseStepY * mult;
+
       const moveTarget = (dx: number, dy: number) => {
-        if (multiIds && actions.onMoveLayersBatch) {
-          actions.onMoveLayersBatch(multiIds, dx, dy);
+        if (multiIds && act.onMoveLayersBatch) {
+          act.onMoveLayersBatch(multiIds, dx, dy);
         } else {
-          actions.onMoveLayer(actions.selectedLayer!.id, dx, dy);
+          act.onMoveLayer(targetId, dx, dy);
         }
       };
-      if (e.key === 'ArrowLeft') { e.preventDefault(); moveTarget(-step, 0); }
-      if (e.key === 'ArrowRight') { e.preventDefault(); moveTarget(step, 0); }
-      if (e.key === 'ArrowUp') { e.preventDefault(); moveTarget(0, -step); }
-      if (e.key === 'ArrowDown') { e.preventDefault(); moveTarget(0, step); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); moveTarget(-stepX, 0); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); moveTarget(stepX, 0); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); moveTarget(0, -stepY); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveTarget(0, stepY); }
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const act = actionsRef.current;
+      if (!act.onPasteExternalImage) return;
+      if (isTypingTarget(e)) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            act.onPasteExternalImage(file);
+            return;
+          }
+        }
+      }
     };
 
     const releaseSpaceHand = () => {
       if (!spaceHeldRef.current) return;
       spaceHeldRef.current = false;
-      actions.onTempHandEnd?.();
+      actionsRef.current.onTempHandEnd?.();
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -243,12 +363,13 @@ export function useStudioKeyboard(actions: StudioKeyboardActions) {
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('paste', handlePaste);
     window.addEventListener('blur', releaseSpaceHand);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('paste', handlePaste);
       window.removeEventListener('blur', releaseSpaceHand);
     };
-  }, [actions]);
+  }, []);
 }
-

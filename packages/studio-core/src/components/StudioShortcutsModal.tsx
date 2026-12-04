@@ -16,25 +16,29 @@ const SHORTCUT_GROUPS: Array<{
     title: 'Ferramentas & Navegação',
     items: [
       { keys: 'Segurar Espaço', desc: 'Mãozinha temporária para mover o palco' },
-      { keys: 'V', desc: 'Modo Seleção (desativa pincel e conta-gotas)' },
-      { keys: 'B', desc: 'Alternar Pincel livre' },
-      { keys: 'T', desc: 'Inserir / editar Texto' },
-      { keys: 'I', desc: 'Ativar Conta-gotas (Pipeta)' },
+      { keys: 'V / H', desc: 'Seleção (V) ou Mão/Pan (H)' },
+      { keys: 'C', desc: 'Cortar imagem selecionada (Crop)' },
+      { keys: 'T / B / I', desc: 'Texto (T), Pincel (B) ou Conta-gotas (I)' },
+      { keys: 'Ctrl + Scroll / +/-', desc: 'Zoom no ponteiro / aumentar ou diminuir' },
+      { keys: 'Ctrl + 0 / Ctrl + 1', desc: 'Ajustar à tela / Zoom 100%' },
       { keys: '?', desc: 'Abrir ou fechar este guia de atalhos' },
     ],
   },
   {
-    title: 'Camadas & Edição',
+    title: 'Camadas & Transformação',
     items: [
-      { keys: 'Ctrl + A', desc: 'Selecionar todas as camadas visíveis e destravadas' },
-      { keys: 'Ctrl + C / Ctrl + V', desc: 'Copiar e colar camadas em cascata no palco' },
-      { keys: 'Ctrl + D', desc: 'Duplicar camada selecionada' },
-      { keys: 'Ctrl + G', desc: 'Agrupar camadas selecionadas em pasta' },
-      { keys: 'Ctrl + Shift + G', desc: 'Desagrupar pasta selecionada' },
-      { keys: '[ / ]', desc: 'Recuar ou avançar camada na ordem' },
+      { keys: 'Ctrl + A', desc: 'Selecionar todas as camadas destravadas' },
+      { keys: 'Ctrl + C / X / V', desc: 'Copiar, recortar e colar (inclusive entre telas)' },
+      { keys: 'Ctrl + D / Ctrl + J', desc: 'Duplicar camada selecionada' },
+      { keys: 'Alt + Arrastar', desc: 'Duplicar arrastando ou redimensionar do centro' },
+      { keys: 'Shift + Alça / Giro', desc: 'Manter proporção / girar em passos de 15°' },
+      { keys: 'Shift + Arrastar', desc: 'Travar movimento no eixo X ou Y' },
+      { keys: 'Segurar Ctrl ao mover', desc: 'Desativar Snap temporariamente' },
+      { keys: 'Ctrl + [ / ] (+ Shift)', desc: 'Mover camada 1 passo ou para frente/trás' },
+      { keys: 'Ctrl + L', desc: 'Bloquear / desbloquear camada' },
       { keys: 'Setas / Shift + Setas', desc: 'Mover 1px ou 10px com precisão' },
       { keys: 'Del / Backspace', desc: 'Excluir camadas selecionadas' },
-      { keys: 'Esc', desc: 'Cancelar conta-gotas, texto ou seleção' },
+      { keys: 'Enter / Esc', desc: 'Aplicar corte / Cancelar operação' },
     ],
   },
   {
@@ -42,7 +46,7 @@ const SHORTCUT_GROUPS: Array<{
     items: [
       { keys: 'Ctrl + Z', desc: 'Desfazer última ação' },
       { keys: 'Ctrl + Y / Ctrl + Shift + Z', desc: 'Refazer ação' },
-      { keys: 'Ctrl + S', desc: 'Salvar no Rascunho Rápido' },
+      { keys: 'Ctrl + S', desc: 'Salvar imediatamente no Cofre' },
     ],
   },
 ];
@@ -67,7 +71,7 @@ export default function StudioShortcutsModal({ open, onClose }: StudioShortcutsM
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Atalhos de teclado do Studio"
+      aria-label="Atalhos de teclado do Designer"
       onClick={onClose}
     >
       <div
@@ -80,7 +84,7 @@ export default function StudioShortcutsModal({ open, onClose }: StudioShortcutsM
               <span className="material-symbols-outlined text-[18px]">keyboard</span>
             </span>
             <div>
-              <h2 className="text-sm font-black uppercase tracking-wider text-white">Atalhos do Studio</h2>
+              <h2 className="text-sm font-black uppercase tracking-wider text-white">Atalhos do Designer</h2>
               <p className="text-[11px] text-white/55">Pressione <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[#FFCC00]">?</kbd> a qualquer momento para abrir ou fechar.</p>
             </div>
           </div>

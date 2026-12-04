@@ -7,7 +7,7 @@ import type { StudioSlide } from './types';
 import { renderSlideToCanvas } from '../lib/canvas-renderer';
 import { useOrganizationBrand } from './OrganizationBrandProvider';
 
-function SlideThumbnail({
+export function SlideThumbnail({
   slide,
   isActive,
   thumbW,

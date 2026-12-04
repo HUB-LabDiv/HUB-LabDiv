@@ -8,6 +8,7 @@ import { StudioLiveSlider } from './StudioLiveSlider';
 import { StudioProColorPicker } from './StudioProColorPicker';
 import { StudioHelpTooltip } from './StudioHelpTooltip';
 import { isLayerEffectivelyLocked } from '../lib/folder-utils';
+import { getOrgQuickSwatches } from '../lib/org-brand-tokens';
 import type { StudioBrushKind, StudioDrawingLayer } from './types';
 
 const BRUSH_TOOLS: { id: StudioBrushKind; label: string; icon: string }[] = [
@@ -44,16 +45,7 @@ export function StudioBrushPanel({ onExitBrushMode }: { onExitBrushMode: () => v
       ? (selectedLayer as StudioDrawingLayer)
       : ([...activeSlide.layers].reverse().find((l) => l.type === 'drawing') as StudioDrawingLayer | undefined);
 
-  const quickColors = [
-    '#FFFFFF',
-    '#FFCC00',
-    '#00D4FF',
-    '#FF1E56',
-    '#00FF66',
-    tokens.primaryColor || '#1F9FCF',
-    tokens.secondaryColor || '#FFCC00',
-    '#000000',
-  ];
+  const quickSwatches = getOrgQuickSwatches(tokens);
 
   return (
     <div className="space-y-3 text-fg text-xs">
@@ -126,18 +118,19 @@ export function StudioBrushPanel({ onExitBrushMode }: { onExitBrushMode: () => v
         <div className="space-y-2 p-2.5 rounded-2xl bg-surface-hover/40 border border-border-subtle">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
-              {quickColors.map((hex, i) => (
+              {quickSwatches.map((swatch, i) => (
                 <button
-                  key={`${hex}-${i}`}
+                  key={`${swatch.hex}-${i}`}
                   type="button"
-                  onClick={() => setBrushColor(hex)}
-                  aria-label={`Cor ${hex}`}
+                  onClick={() => setBrushColor(swatch.hex)}
+                  title={`${swatch.label} (${swatch.hex})`}
+                  aria-label={`${swatch.label} (${swatch.hex})`}
                   className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
-                    brushColor.toLowerCase() === hex.toLowerCase()
+                    brushColor.toLowerCase() === swatch.hex.toLowerCase()
                       ? 'border-[#FFCC00] scale-110 shadow'
                       : 'border-white/25'
                   }`}
-                  style={{ backgroundColor: hex }}
+                  style={{ backgroundColor: swatch.hex }}
                 />
               ))}
             </div>
@@ -155,6 +148,7 @@ export function StudioBrushPanel({ onExitBrushMode }: { onExitBrushMode: () => v
               color={brushColor}
               onChange={setBrushColor}
               label="Cor do Pincel"
+              brandSwatches={quickSwatches.map((s) => s.hex)}
             />
           )}
         </div>

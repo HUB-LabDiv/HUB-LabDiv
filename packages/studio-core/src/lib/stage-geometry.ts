@@ -118,14 +118,17 @@ export function computeRotatedResize(params: {
   rotation: number;
   layerAspect: number;
   freeAspect?: boolean;
+  fromCenter?: boolean;
 }): { x: number; y: number; width: number; height: number } {
-  const { handle, deltaScreenX, deltaScreenY, origX, origY, origW, origH, rotation, layerAspect, freeAspect } = params;
+  const { handle, deltaScreenX, deltaScreenY, origX, origY, origW, origH, rotation, layerAspect, freeAspect, fromCenter } = params;
   const MIN_SIZE = 0.04;
+  const safeAspect = Math.max(0.05, layerAspect);
   const rad = (rotation * Math.PI) / 180;
   const cosInv = Math.cos(-rad);
   const sinInv = Math.sin(-rad);
   const localDx = deltaScreenX * cosInv - deltaScreenY * sinInv;
   const localDy = deltaScreenX * sinInv + deltaScreenY * cosInv;
+  const mult = fromCenter ? 2 : 1;
 
   let nextW = origW;
   let nextH = origH;
@@ -134,44 +137,56 @@ export function computeRotatedResize(params: {
 
   switch (handle) {
     case 'se':
-      nextW = Math.max(MIN_SIZE, origW + localDx);
-      nextH = freeAspect ? Math.max(MIN_SIZE, origH + localDy) : Math.max(MIN_SIZE, nextW / Math.max(0.05, layerAspect));
-      localShiftX = (nextW - origW) / 2;
-      localShiftY = (nextH - origH) / 2;
+      nextW = Math.max(MIN_SIZE, origW + mult * localDx);
+      nextH = freeAspect ? Math.max(MIN_SIZE, origH + mult * localDy) : Math.max(MIN_SIZE, nextW / safeAspect);
+      if (!fromCenter) {
+        localShiftX = (nextW - origW) / 2;
+        localShiftY = (nextH - origH) / 2;
+      }
       break;
     case 'sw':
-      nextW = Math.max(MIN_SIZE, origW - localDx);
-      nextH = freeAspect ? Math.max(MIN_SIZE, origH + localDy) : Math.max(MIN_SIZE, nextW / Math.max(0.05, layerAspect));
-      localShiftX = -(nextW - origW) / 2;
-      localShiftY = (nextH - origH) / 2;
+      nextW = Math.max(MIN_SIZE, origW - mult * localDx);
+      nextH = freeAspect ? Math.max(MIN_SIZE, origH + mult * localDy) : Math.max(MIN_SIZE, nextW / safeAspect);
+      if (!fromCenter) {
+        localShiftX = -(nextW - origW) / 2;
+        localShiftY = (nextH - origH) / 2;
+      }
       break;
     case 'ne':
-      nextW = Math.max(MIN_SIZE, origW + localDx);
-      nextH = freeAspect ? Math.max(MIN_SIZE, origH - localDy) : Math.max(MIN_SIZE, nextW / Math.max(0.05, layerAspect));
-      localShiftX = (nextW - origW) / 2;
-      localShiftY = -(nextH - origH) / 2;
+      nextW = Math.max(MIN_SIZE, origW + mult * localDx);
+      nextH = freeAspect ? Math.max(MIN_SIZE, origH - mult * localDy) : Math.max(MIN_SIZE, nextW / safeAspect);
+      if (!fromCenter) {
+        localShiftX = (nextW - origW) / 2;
+        localShiftY = -(nextH - origH) / 2;
+      }
       break;
     case 'nw':
-      nextW = Math.max(MIN_SIZE, origW - localDx);
-      nextH = freeAspect ? Math.max(MIN_SIZE, origH - localDy) : Math.max(MIN_SIZE, nextW / Math.max(0.05, layerAspect));
-      localShiftX = -(nextW - origW) / 2;
-      localShiftY = -(nextH - origH) / 2;
+      nextW = Math.max(MIN_SIZE, origW - mult * localDx);
+      nextH = freeAspect ? Math.max(MIN_SIZE, origH - mult * localDy) : Math.max(MIN_SIZE, nextW / safeAspect);
+      if (!fromCenter) {
+        localShiftX = -(nextW - origW) / 2;
+        localShiftY = -(nextH - origH) / 2;
+      }
       break;
     case 'e':
-      nextW = Math.max(MIN_SIZE, origW + localDx);
-      localShiftX = (nextW - origW) / 2;
+      nextW = Math.max(MIN_SIZE, origW + mult * localDx);
+      if (!freeAspect) nextH = Math.max(MIN_SIZE, nextW / safeAspect);
+      if (!fromCenter) localShiftX = (nextW - origW) / 2;
       break;
     case 'w':
-      nextW = Math.max(MIN_SIZE, origW - localDx);
-      localShiftX = -(nextW - origW) / 2;
+      nextW = Math.max(MIN_SIZE, origW - mult * localDx);
+      if (!freeAspect) nextH = Math.max(MIN_SIZE, nextW / safeAspect);
+      if (!fromCenter) localShiftX = -(nextW - origW) / 2;
       break;
     case 's':
-      nextH = Math.max(MIN_SIZE, origH + localDy);
-      localShiftY = (nextH - origH) / 2;
+      nextH = Math.max(MIN_SIZE, origH + mult * localDy);
+      if (!freeAspect) nextW = Math.max(MIN_SIZE, nextH * safeAspect);
+      if (!fromCenter) localShiftY = (nextH - origH) / 2;
       break;
     case 'n':
-      nextH = Math.max(MIN_SIZE, origH - localDy);
-      localShiftY = -(nextH - origH) / 2;
+      nextH = Math.max(MIN_SIZE, origH - mult * localDy);
+      if (!freeAspect) nextW = Math.max(MIN_SIZE, nextH * safeAspect);
+      if (!fromCenter) localShiftY = -(nextH - origH) / 2;
       break;
   }
 
@@ -271,4 +286,68 @@ export function computeSmartSpacing(params: {
   }
 
   return { snapX, snapY, guides };
+}
+
+/**
+ * Calcula a caixa completa (sem corte) no palco a partir de uma camada de imagem já recortada.
+ */
+export function computeFullImageBoxFromCrop(layer: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+  cropX?: number;
+  cropY?: number;
+  cropWidth?: number;
+  cropHeight?: number;
+}): { x: number; y: number; width: number; height: number } {
+  const cw = Math.max(0.05, layer.cropWidth ?? 1);
+  const ch = Math.max(0.05, layer.cropHeight ?? 1);
+  const cx = layer.cropX ?? 0;
+  const cy = layer.cropY ?? 0;
+  const fullW = layer.width / cw;
+  const fullH = layer.height / ch;
+  const curCx = layer.x + layer.width / 2;
+  const curCy = layer.y + layer.height / 2;
+  const offX = (cx + cw / 2 - 0.5) * fullW;
+  const offY = (cy + ch / 2 - 0.5) * fullH;
+  const rad = ((layer.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const fullCx = curCx - (offX * cos - offY * sin);
+  const fullCy = curCy - (offX * sin + offY * cos);
+  return {
+    x: fullCx - fullW / 2,
+    y: fullCy - fullH / 2,
+    width: fullW,
+    height: fullH,
+  };
+}
+
+/**
+ * Calcula a caixa recortada no palco a partir da caixa completa e do retângulo normalizado de corte [0..1].
+ */
+export function computeCroppedBoxFromFullBox(
+  fullBox: { x: number; y: number; width: number; height: number },
+  rotation: number,
+  crop: { x: number; y: number; width: number; height: number }
+): { x: number; y: number; width: number; height: number } {
+  const newW = Math.max(0.02, crop.width * fullBox.width);
+  const newH = Math.max(0.02, crop.height * fullBox.height);
+  const fullCx = fullBox.x + fullBox.width / 2;
+  const fullCy = fullBox.y + fullBox.height / 2;
+  const offX = (crop.x + crop.width / 2 - 0.5) * fullBox.width;
+  const offY = (crop.y + crop.height / 2 - 0.5) * fullBox.height;
+  const rad = ((rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const newCx = fullCx + (offX * cos - offY * sin);
+  const newCy = fullCy + (offX * sin + offY * cos);
+  return {
+    x: newCx - newW / 2,
+    y: newCy - newH / 2,
+    width: newW,
+    height: newH,
+  };
 }
