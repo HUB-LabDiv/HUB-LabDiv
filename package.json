@@ -65,6 +65,7 @@
     "mp4-muxer": "^5.2.2",
     "next": "16.1.6",
     "nodemailer": "^8.0.4",
+    "onnxruntime-web": "^1.21.0",
     "puppeteer-core": "^24.40.0",
     "qrcode": "^1.5.4",
     "react": "19.2.3",
